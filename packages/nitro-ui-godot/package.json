@@ -18,9 +18,13 @@
   "files": [
     "src",
     "!src/**/*.test.ts",
+    "!src/__fixtures__",
+    "cpp",
     "ios",
     "android",
+    "scripts",
     "nitro.json",
+    "godot.json",
     "Package.swift",
     "README.md",
     "CHANGELOG.md",
@@ -28,16 +32,26 @@
   ],
   "scripts": {
     "specs": "bun run --bun nitrogen",
+    "generate:types": "bun scripts/generate-godot-types.ts",
+    "generate:types:check": "bun scripts/generate-godot-types.ts --check",
     "typecheck": "bun check"
   },
   "dependencies": {
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8"
   },
   "peerDependencies": {
-    "nitro-ui-renderer": ">=0.6.1"
+    "nitro-ui-renderer": ">=0.6.1",
+    "react": ">=19.2"
   },
   "devDependencies": {
-    "nitrogen": "1.0.0-alpha.nightly.137.gd4793c40b8b8"
+    "@types/react": "19.3.4",
+    "nitrogen": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+    "react": "19.3.0"
+  },
+  "nitroUI": {
+    "android": {
+      "activityInitializer": "com.margelo.nitro.nitrouigodot.GodotActivityInitializer"
+    }
   },
   "keywords": [
     "nitro-ui",

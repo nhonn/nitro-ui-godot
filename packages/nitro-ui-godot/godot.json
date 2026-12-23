@@ -1,0 +1,37 @@
+{
+  "release": "godot-v4.8.0-nitro.1",
+  "engine": "4.8-stable",
+  "configuration": "release",
+  "assets": {
+    "ios": {
+      "debug": {
+        "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-ios-debug.xcframework.zip",
+        "sha256": null
+      },
+      "release": {
+        "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-ios-release.xcframework.zip",
+        "sha256": null
+      }
+    },
+    "android": {
+      "debug": {
+        "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-android-debug.tar.gz",
+        "sha256": null
+      },
+      "release": {
+        "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-android-release.tar.gz",
+        "sha256": null
+      }
+    },
+    "headers": {
+      "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-headers.tar.gz",
+      "sha256": null
+    }
+  },
+  "documentation": {
+    "release": "The GitHub release with the prebuilt engine. Package.swift and android/build.gradle download the assets of `configuration` from it.",
+    "sha256": "The checksum of each asset. Null until the release is published: without a local build, native builds then fail and say so. The Godot engine workflow attaches a copy of this file with every checksum filled in to the release. Commit that copy.",
+    "local": "A local engine build in vendor/ replaces the download, separately for each platform: vendor/ios/LibGodot.xcframework on iOS and vendor/android/ on Android. Neither is verified. In the repository, fill it with godot/scripts/package.sh --local, see godot/README.md. Delete the platform's directory to use the release again.",
+    "swiftpm": "SwiftPM caches evaluated manifests by the contents of Package.swift. After adding or removing vendor/ios or editing this file, run `nitro-ui prepare`, then File > Packages > Reset Package Caches in Xcode."
+  }
+}

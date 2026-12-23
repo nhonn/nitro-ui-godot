@@ -4,6 +4,7 @@
     "allowUnusedLabels": false,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
+    "jsx": "react-jsx",
     "lib": ["ESNext"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
@@ -17,8 +18,9 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "esnext",
+    "typeRoots": ["../../node_modules/@types", "../../node_modules/.bun/node_modules/@types"],
     "types": ["bun"],
     "verbatimModuleSyntax": true
   },
-  "include": ["src"]
+  "include": ["src", "scripts"]
 }

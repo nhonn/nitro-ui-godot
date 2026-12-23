@@ -12,9 +12,9 @@
     "example": {
       "name": "nitro-ui-godot-example",
       "dependencies": {
-        "nitro-ui-godot": "workspace:*",
         "nitro-ui-cli": "0.7.0",
         "nitro-ui-core": "0.7.0",
+        "nitro-ui-godot": "workspace:*",
         "nitro-ui-renderer": "0.7.0",
         "react": "19.3.0",
       },
@@ -31,10 +31,13 @@
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
       },
       "devDependencies": {
+        "@types/react": "19.3.4",
         "nitrogen": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+        "react": "19.3.0",
       },
       "peerDependencies": {
         "nitro-ui-renderer": ">=0.6.1",
+        "react": ">=19.2",
       },
     },
   },
@@ -281,10 +284,6 @@
 
     "nitro-networking": ["nitro-networking@0.7.0", "", { "dependencies": { "event-target-shim": "5.0.1", "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8", "web-streams-polyfill": "4.2.0" } }, "sha512-c5K/TDcQXsYI5eK8kuor4IhWnHGUb5zNNQyZvLqSmkuMPDxbWdQ9ly58KeQrJwLgikNNtgRHjt2L0z2n8R6tlw=="],
 
-    "nitro-ui-godot": ["nitro-ui-godot@workspace:packages/nitro-ui-godot"],
-
-    "nitro-ui-godot-example": ["nitro-ui-godot-example@workspace:example"],
-
     "nitro-ui-bundler": ["nitro-ui-bundler@0.7.0", "", { "dependencies": { "launch-editor": "^2.14.1", "nitro-hermes": "0.7.0", "nitro-networking": "0.7.0", "nitro-ui-core": "0.7.0", "nitro-ui-dev": "0.7.0", "nitro-ui-renderer": "0.7.0", "nitro-ui-runtime": "0.7.0", "oxc-transform-react": "0.156.0", "oxc-walker": "^1.1.1", "react-refresh": "^0.19.0", "rolldown": "1.4.0", "shiki": "^4.4.3", "source-map-js": "1.3.0", "zod": "4.6.7" } }, "sha512-Kg61RE4lY+Bzdq7R4EqnLcoXuRi1tkDFqM9pPrTuGJyo7zKYgR8hH7kGvhMT/9XX3dsvdK2HElUeg7JFPnIZFg=="],
 
     "nitro-ui-cli": ["nitro-ui-cli@0.7.0", "", { "dependencies": { "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8", "nitro-hermes": "0.7.0", "nitro-networking": "0.7.0", "nitro-ui-bundler": "0.7.0", "nitro-ui-core": "0.7.0", "nitro-ui-dev": "0.7.0", "nitro-ui-harness": "0.7.0", "nitro-ui-layout": "0.7.0", "nitro-ui-layout-starlight": "0.7.0", "nitro-ui-navigation": "0.7.0", "nitro-ui-renderer": "0.7.0", "nitro-ui-runtime": "0.7.0", "nitro-ui-swiftui": "0.7.0", "nitrogen": "1.0.0-alpha.nightly.137.gd4793c40b8b8", "prompts": "2.4.2", "rolldown": "1.4.0", "zod": "4.6.7" }, "bin": { "nitro-ui": "src/bin.js" } }, "sha512-UE03kqx7yTmbjAnFU8QGSJtooU2XSntoTl8nA0h+mgVUc8n4jMR+8e7sjwZhVJONwZK59Wljv+K2HZs19OD5AA=="],
@@ -292,6 +291,10 @@
     "nitro-ui-core": ["nitro-ui-core@0.7.0", "", { "dependencies": { "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8" } }, "sha512-JCdDT0GSrlWyC6rWbwoD4dTOVbY1NzZtmYRdtHXxUnJuPo0i2NW19oY/xWAvv7qDeQjPsD+5QCcMsIQ/CYVMXA=="],
 
     "nitro-ui-dev": ["nitro-ui-dev@0.7.0", "", { "dependencies": { "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8" } }, "sha512-d2HAEV823eNihoVO1TDynOwvdXcEFL33FzGaG25331CLDrJY/hk/qC2+OeorbbJbyzAH+RW2MnaLagCkrCDJww=="],
+
+    "nitro-ui-godot": ["nitro-ui-godot@workspace:packages/nitro-ui-godot"],
+
+    "nitro-ui-godot-example": ["nitro-ui-godot-example@workspace:example"],
 
     "nitro-ui-harness": ["nitro-ui-harness@0.7.0", "", { "dependencies": { "nitro-networking": "0.7.0", "nitro-ui-bundler": "0.7.0", "nitro-ui-core": "0.7.0", "nitro-ui-dev": "0.7.0", "nitro-ui-renderer": "0.7.0", "nitro-ui-runtime": "0.7.0", "react": "19.3.0", "rolldown": "1.4.0", "zod": "4.6.7" } }, "sha512-VWcIpcUPs7ztDksDN45TbiAsdPS0ChXQGc/DF9dUBRGtZ+wVQhDuG6LCNyJp0lWZ0Bn3p3EBP2DLiRKWfdzxDg=="],
 
