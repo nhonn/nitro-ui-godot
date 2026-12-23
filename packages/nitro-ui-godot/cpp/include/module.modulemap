@@ -1,0 +1,6 @@
+// Swift imports the C API with `import NitroUiGodotCore`. The C++ headers next to it belong to no module: Nitrogen's
+// headers include them, and they include Nitrogen's.
+module NitroUiGodotCore {
+  header "NitroUiGodot/NitroUiGodotCore.h"
+  export *
+}

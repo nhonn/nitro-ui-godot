@@ -1,4 +1,100 @@
-// NitroUI applies this script to its runtime library, which compiles this module's Kotlin sources.
-// Add the module's Android dependencies here.
+// NitroUI applies this script to its runtime library, which compiles this module's Kotlin and C++ sources.
+// It provides LibGodot: from vendor/android if that has a local build, and from the release pinned in godot.json otherwise.
+import groovy.json.JsonSlurper
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import javax.inject.Inject
+
+def androidDirectory = buildscript.sourceFile.parentFile
+def packageDirectory = androidDirectory.parentFile
+def classesPath = 'libs/godot-lib-classes.jar'
+
+def vendorDirectory = new File(packageDirectory, 'vendor/android')
+def hasLocalBuild = new File(vendorDirectory, classesPath).isFile()
+
+def libGodotDirectory = vendorDirectory
+def prepareLibGodot = null
+if (!hasLocalBuild) {
+  def manifest = new JsonSlurper().parse(new File(packageDirectory, 'godot.json'))
+  def asset = manifest.assets.android[manifest.configuration]
+  libGodotDirectory = layout.buildDirectory.dir("libgodot/${manifest.release}").get().asFile
+  prepareLibGodot = tasks.register('prepareLibGodot', PrepareLibGodot) {
+    description = 'Downloads and verifies the prebuilt Godot engine.'
+    release.set(manifest.release)
+    url.set(asset.url)
+    // Null until the release is published. The task then fails.
+    if (asset.sha256 != null) sha256.set(asset.sha256)
+    outputDirectory.set(libGodotDirectory)
+  }
+  tasks.configureEach { task ->
+    if (task.name == 'preBuild' || task.name.startsWith('configureCMake')) task.dependsOn(prepareLibGodot)
+  }
+}
+
+android {
+  defaultConfig {
+    consumerProguardFiles(new File(androidDirectory, 'consumer-rules.pro'))
+    externalNativeBuild {
+      cmake {
+        arguments("-DNITRO_UI_GODOT_ANDROID_DIR=${libGodotDirectory.absolutePath}".toString())
+      }
+    }
+  }
+}
+
 dependencies {
+  // nitro-ui.cmake links and packages libgodot_android.so. The AAR contains it too, so only its classes are used here.
+  def classes = files(new File(libGodotDirectory, classesPath))
+  if (prepareLibGodot != null) classes.builtBy(prepareLibGodot)
+  implementation classes
+  // Godot's library needs this and androidx.fragment, which the runtime already has. A JAR cannot declare dependencies.
+  implementation 'androidx.documentfile:documentfile:1.1.0'
+}
+
+abstract class PrepareLibGodot extends DefaultTask {
+  @Input
+  abstract Property<String> getRelease()
+
+  @Input
+  abstract Property<String> getUrl()
+
+  @Input
+  @Optional
+  abstract Property<String> getSha256()
+
+  @OutputDirectory
+  abstract DirectoryProperty getOutputDirectory()
+
+  @Inject
+  abstract ArchiveOperations getArchives()
+
+  @Inject
+  abstract FileSystemOperations getFileSystem()
+
+  @TaskAction
+  void prepare() {
+    if (!sha256.present) {
+      throw new GradleException("The Godot engine release ${release.get()} is not published yet: godot.json has no checksum for it. " +
+        'Build the engine with godot/scripts and run godot/scripts/package.sh --local.')
+    }
+    def archive = new File(temporaryDir, 'libgodot.tar.gz')
+    def digest = MessageDigest.getInstance('SHA-256')
+    logger.lifecycle("Downloading ${url.get()}")
+    def connection = new URI(url.get()).toURL().openConnection()
+    connection.connectTimeout = 30_000
+    connection.readTimeout = 60_000
+    new DigestInputStream(connection.inputStream, digest).withCloseable { input ->
+      archive.withOutputStream { output -> output << input }
+    }
+    def actual = digest.digest().encodeHex().toString()
+    if (actual != sha256.get()) {
+      archive.delete()
+      throw new GradleException("The checksum of ${url.get()} is ${actual}, but godot.json expects ${sha256.get()}.")
+    }
+    fileSystem.sync {
+      from(archives.tarTree(archives.gzip(archive)))
+      into(outputDirectory)
+    }
+    archive.delete()
+  }
 }
