@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Tue, 15 Sep 2026 14:59:58 +0200
+Subject: [PATCH 24/32] LibGodot: Add Windows library build support
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ drivers/d3d12/rendering_device_driver_d3d12.cpp |  6 +++---
+ drivers/d3d12/rendering_device_driver_d3d12.h   | 12 +++++++++---
+ platform/windows/detect.py                      |  6 +++++-
+ 3 files changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/d3d12/rendering_device_driver_d3d12.cpp b/drivers/d3d12/rendering_device_driver_d3d12.cpp
+index db01f0b351b0c82687ccfb5053cc93970f6c6a34..a38d6414ad32b34c8d112f85c24e925182104c3d 100644
+--- a/drivers/d3d12/rendering_device_driver_d3d12.cpp
++++ b/drivers/d3d12/rendering_device_driver_d3d12.cpp
+@@ -2433,9 +2433,9 @@ static D3D12_BARRIER_LAYOUT _rd_texture_layout_to_d3d12_barrier_layout(RDD::Text
+ void RenderingDeviceDriverD3D12::command_pipeline_barrier(CommandBufferID p_cmd_buffer,
+ 		BitField<PipelineStageBits> p_src_stages,
+ 		BitField<PipelineStageBits> p_dst_stages,
+-		VectorView<RDD::MemoryAccessBarrier> p_memory_barriers,
+-		VectorView<RDD::BufferBarrier> p_buffer_barriers,
+-		VectorView<RDD::TextureBarrier> p_texture_barriers,
++		VectorView<MemoryAccessBarrier> p_memory_barriers,
++		VectorView<BufferBarrier> p_buffer_barriers,
++		VectorView<TextureBarrier> p_texture_barriers,
+ 		VectorView<AccelerationStructureBarrier> p_acceleration_structure_barriers) {
+ 	if (!barrier_capabilities.enhanced_barriers_supported) {
+ 		// Enhanced barriers are a requirement for this function.
+diff --git a/drivers/d3d12/rendering_device_driver_d3d12.h b/drivers/d3d12/rendering_device_driver_d3d12.h
+index 2a6da985b97bbdca7fa51549c5a67721ee02c055..a27795eaaa02f850f1f90251fc4680e66df12fde 100644
+--- a/drivers/d3d12/rendering_device_driver_d3d12.h
++++ b/drivers/d3d12/rendering_device_driver_d3d12.h
+@@ -36,6 +36,12 @@
+ #include "core/templates/rb_map.h"
+ #include "core/templates/self_list.h"
+ #include "drivers/d3d12/rendering_shader_container_d3d12.h"
++
++#if defined(_MSC_VER) && defined(MemoryBarrier)
++// Annoying define from winnt.h / pch. It breaks RenderingDeviceDriver::MemoryBarrier type declarations.
++#undef MemoryBarrier
++#endif
++
+ #include "servers/rendering/rendering_device_driver.h"
+ 
+ #include <drivers/d3d12/godot_d3dx12.h>
+@@ -393,9 +399,9 @@ public:
+ 			CommandBufferID p_cmd_buffer,
+ 			BitField<PipelineStageBits> p_src_stages,
+ 			BitField<PipelineStageBits> p_dst_stages,
+-			VectorView<RDD::MemoryAccessBarrier> p_memory_barriers,
+-			VectorView<RDD::BufferBarrier> p_buffer_barriers,
+-			VectorView<RDD::TextureBarrier> p_texture_barriers,
++			VectorView<MemoryAccessBarrier> p_memory_barriers,
++			VectorView<BufferBarrier> p_buffer_barriers,
++			VectorView<TextureBarrier> p_texture_barriers,
+ 			VectorView<AccelerationStructureBarrier> p_acceleration_structure_barriers) override final;
+ 
+ private:
+diff --git a/platform/windows/detect.py b/platform/windows/detect.py
+index be339b53e5dcefbe88a67c36abe49c3cabbfa8cf..e67b9bb12223d738110d651984ef178c5b028964 100644
+--- a/platform/windows/detect.py
++++ b/platform/windows/detect.py
+@@ -372,7 +372,11 @@ def configure_msvc(env: "SConsEnvironment"):
+         # Always use dynamic runtime, static debug CRT breaks thread_local.
+         env.AppendUnique(CCFLAGS=["/MDd"])
+     else:
+-        if env["use_static_cpp"]:
++        if env["d3d12"]:
++            # The prebuilt Mesa NIR static library currently links with static CRT.
++            # Keep CRT selection compatible to avoid LNK2038 RuntimeLibrary mismatch.
++            env.AppendUnique(CCFLAGS=["/MT"])
++        elif env["use_static_cpp"]:
+             env.AppendUnique(CCFLAGS=["/MT"])
+         else:
+             env.AppendUnique(CCFLAGS=["/MD"])

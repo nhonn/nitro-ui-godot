@@ -38,3 +38,8 @@ local.properties
 *.provisionprofile
 google-services.json
 GoogleService-Info.plist
+
+# Godot engine: clones, objects, caches, packaged artifacts
+godot/.work/
+godot/dist/
+packages/nitro-ui-godot/vendor/

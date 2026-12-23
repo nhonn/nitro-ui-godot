@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nitro-ui-godot <noreply@localhost>
+Date: Wed, 23 Dec 2026 11:23:16 +0700
+Subject: [PATCH 32/32] LibGodot: Fix the Android library build on 4.8-stable
+
+- Drop an unused include of the regex module, which moved to core in 4.8.
+- Include headers outside of extern "C" in libgodot_android.h. libgodot.h
+  pulls in C++ standard headers, which do not compile with C linkage.
+- Use glad's EGL header when glad is enabled, as platform_gl.h does. Mixing it
+  with the NDK's eglext.h redefines EGLClientPixmapHI.
+---
+ platform/android/libgodot_android.h                   | 8 ++++----
+ platform/android/platform_egl.h                       | 4 ++++
+ platform/android/rendering_native_surface_android.cpp | 2 --
+ 3 files changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/platform/android/libgodot_android.h b/platform/android/libgodot_android.h
+index 0193a50fef9f965f48a6f188fcf27f2f152d0c5a..428e012a014c837756a80a30561bf138d8774bc0 100644
+--- a/platform/android/libgodot_android.h
++++ b/platform/android/libgodot_android.h
+@@ -30,10 +30,6 @@
+ 
+ #pragma once
+ 
+-#ifdef __cplusplus
+-extern "C" {
+-#endif
+-
+ #if __has_include("core/extension/libgodot.h")
+ #include "core/extension/libgodot.h"
+ #elif __has_include("libgodot.h")
+@@ -44,6 +40,10 @@ extern "C" {
+ 
+ #include <jni.h>
+ 
++#ifdef __cplusplus
++extern "C" {
++#endif
++
+ /**
+  * @name libgodot_create_godot_instance_android
+  * @since 4.4
+diff --git a/platform/android/platform_egl.h b/platform/android/platform_egl.h
+index 074e432ac2b78a2edcd404ab9c5e188245a28c1f..1555a55784f13c85c29eea04544129629598e873 100644
+--- a/platform/android/platform_egl.h
++++ b/platform/android/platform_egl.h
+@@ -31,6 +31,10 @@
+ #pragma once
+ 
+ // IWYU pragma: begin_exports.
++#ifdef GLAD_ENABLED
++#include "glad/egl.h"
++#else
+ #include <EGL/egl.h>
+ #include <EGL/eglext.h>
++#endif
+ // IWYU pragma: end_exports.
+diff --git a/platform/android/rendering_native_surface_android.cpp b/platform/android/rendering_native_surface_android.cpp
+index 1203ae245ebbb0cf59ddd8772808717094ad1e32..f6444bacb104ac94bb476dc8dd77806e993e9b79 100644
+--- a/platform/android/rendering_native_surface_android.cpp
++++ b/platform/android/rendering_native_surface_android.cpp
+@@ -30,8 +30,6 @@
+ 
+ #include "rendering_native_surface_android.h"
+ 
+-#include "modules/regex/regex.h"
+-
+ #include <android/native_window.h>
+ 
+ #if defined(VULKAN_ENABLED)

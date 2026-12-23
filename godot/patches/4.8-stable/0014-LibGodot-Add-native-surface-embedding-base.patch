@@ -1,0 +1,2267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Fri, 18 Sep 2026 15:20:39 +0200
+Subject: [PATCH 14/32] LibGodot: Add native-surface embedding base
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ drivers/register_driver_types.cpp             |   5 +
+ .../rendering_context_driver_vulkan.cpp       |  11 +-
+ .../vulkan/rendering_context_driver_vulkan.h  |   2 +-
+ .../rendering_native_surface_vulkan.cpp       |  80 ++
+ .../vulkan/rendering_native_surface_vulkan.h  |  66 ++
+ main/main.cpp                                 |  16 +-
+ scene/main/window.cpp                         |  57 ++
+ scene/main/window.h                           |   6 +
+ servers/display/display_server.cpp            |  47 +
+ servers/display/display_server.h              |  18 +
+ servers/display/display_server_embedded.cpp   | 828 ++++++++++++++++++
+ servers/display/display_server_embedded.h     | 233 +++++
+ servers/display/display_server_enums.h        |   2 +
+ servers/register_server_types.cpp             |  15 +-
+ servers/register_server_types.h               |   3 +
+ servers/rendering/SCsub                       |   1 +
+ servers/rendering/dummy/rasterizer_dummy.h    |   2 +-
+ .../rendering/dummy/storage/texture_storage.h |   2 +-
+ servers/rendering/renderer_compositor.h       |   2 +-
+ .../renderer_rd/renderer_compositor_rd.cpp    |  20 +-
+ .../renderer_rd/renderer_compositor_rd.h      |   2 +-
+ .../storage_rd/texture_storage.cpp            |   2 +-
+ .../renderer_rd/storage_rd/texture_storage.h  |   2 +-
+ servers/rendering/renderer_viewport.cpp       |   7 +-
+ .../rendering/rendering_context_driver.cpp    |  42 +
+ servers/rendering/rendering_context_driver.h  |   9 +-
+ .../rendering/rendering_native_surface.cpp    |  40 +
+ servers/rendering/rendering_native_surface.h  |  53 ++
+ servers/rendering/rendering_server.cpp        |   8 +-
+ servers/rendering/rendering_server.h          |   4 +-
+ servers/rendering/rendering_server_default.h  |   2 +-
+ servers/rendering/storage/texture_storage.h   |   3 +-
+ 32 files changed, 1550 insertions(+), 40 deletions(-)
+ create mode 100644 drivers/vulkan/rendering_native_surface_vulkan.cpp
+ create mode 100644 drivers/vulkan/rendering_native_surface_vulkan.h
+ create mode 100644 servers/display/display_server_embedded.cpp
+ create mode 100644 servers/display/display_server_embedded.h
+ create mode 100644 servers/rendering/rendering_native_surface.cpp
+ create mode 100644 servers/rendering/rendering_native_surface.h
+
+diff --git a/drivers/register_driver_types.cpp b/drivers/register_driver_types.cpp
+index 9d8a87fe5ebd4f5730f9dad9659044ebf025a06d..d9fa21ba9711996f8c56f45ecfa0cee895b89eb2 100644
+--- a/drivers/register_driver_types.cpp
++++ b/drivers/register_driver_types.cpp
+@@ -31,8 +31,10 @@
+ #include "register_driver_types.h"
+ 
+ #include "core/io/resource_saver.h"
++#include "core/object/class_db.h"
+ #include "drivers/png/image_loader_png.h"
+ #include "drivers/png/resource_saver_png.h"
++#include "drivers/vulkan/rendering_native_surface_vulkan.h"
+ 
+ #ifdef ACCESSKIT_ENABLED
+ #include "drivers/accesskit/accessibility_server_accesskit.h"
+@@ -45,6 +47,9 @@ void register_core_driver_types() {
+ #ifdef ACCESSKIT_ENABLED
+ 	AccessibilityServerAccessKit::register_create_func();
+ #endif
++#ifdef VULKAN_ENABLED
++	GDREGISTER_ABSTRACT_CLASS(RenderingNativeSurfaceVulkan)
++#endif
+ 
+ 	image_loader_png.instantiate();
+ 	ImageLoader::add_image_format_loader(image_loader_png);
+diff --git a/drivers/vulkan/rendering_context_driver_vulkan.cpp b/drivers/vulkan/rendering_context_driver_vulkan.cpp
+index f9425f4e095b8bb3585a084289051be3910f987f..ce57f970f553a078b12161a39722f219b16d31a3 100644
+--- a/drivers/vulkan/rendering_context_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_context_driver_vulkan.cpp
+@@ -36,6 +36,7 @@
+ #include "core/config/project_settings.h"
+ #include "core/version.h"
+ #include "drivers/vulkan/rendering_device_driver_vulkan.h"
++#include "drivers/vulkan/rendering_native_surface_vulkan.h"
+ #include "drivers/vulkan/vulkan_hooks.h"
+ 
+ #ifndef DEV_ENABLED
+@@ -958,9 +959,13 @@ void RenderingContextDriverVulkan::driver_free(RenderingDeviceDriver *p_driver)
+ 	memdelete(p_driver);
+ }
+ 
+-RenderingContextDriver::SurfaceID RenderingContextDriverVulkan::surface_create(const void *p_platform_data) {
+-	DEV_ASSERT(false && "Surface creation should not be called on the platform-agnostic version of the driver.");
+-	return SurfaceID();
++RenderingContextDriver::SurfaceID RenderingContextDriverVulkan::surface_create(Ref<RenderingNativeSurface> p_native_surface) {
++	Ref<RenderingNativeSurfaceVulkan> vulkan_native_surface = Object::cast_to<RenderingNativeSurfaceVulkan>(*p_native_surface);
++	ERR_FAIL_COND_V(vulkan_native_surface.is_null(), SurfaceID());
++
++	Surface *surface = memnew(Surface);
++	surface->vk_surface = vulkan_native_surface->get_vulkan_surface();
++	return SurfaceID(surface);
+ }
+ 
+ void RenderingContextDriverVulkan::surface_set_size(SurfaceID p_surface, uint32_t p_width, uint32_t p_height) {
+diff --git a/drivers/vulkan/rendering_context_driver_vulkan.h b/drivers/vulkan/rendering_context_driver_vulkan.h
+index 5de12a29936468f817f6b6d1ef219673ff24525f..ddb22827ece5c16dac263192ced192dc0de04b8d 100644
+--- a/drivers/vulkan/rendering_context_driver_vulkan.h
++++ b/drivers/vulkan/rendering_context_driver_vulkan.h
+@@ -135,7 +135,7 @@ public:
+ 	virtual bool device_supports_present(uint32_t p_device_index, SurfaceID p_surface) const override;
+ 	virtual RenderingDeviceDriver *driver_create() override;
+ 	virtual void driver_free(RenderingDeviceDriver *p_driver) override;
+-	virtual SurfaceID surface_create(const void *p_platform_data) override;
++	virtual SurfaceID surface_create(Ref<RenderingNativeSurface> p_native_surface) override;
+ 	virtual void surface_set_size(SurfaceID p_surface, uint32_t p_width, uint32_t p_height) override;
+ 	virtual void surface_set_vsync_mode(SurfaceID p_surface, DisplayServerEnums::VSyncMode p_vsync_mode) override;
+ 	virtual DisplayServerEnums::VSyncMode surface_get_vsync_mode(SurfaceID p_surface) const override;
+diff --git a/drivers/vulkan/rendering_native_surface_vulkan.cpp b/drivers/vulkan/rendering_native_surface_vulkan.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ddde7b470fd059389fb9eea00b94110eadb53da3
+--- /dev/null
++++ b/drivers/vulkan/rendering_native_surface_vulkan.cpp
+@@ -0,0 +1,80 @@
++/**************************************************************************/
++/*  rendering_native_surface_vulkan.cpp                                   */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "rendering_native_surface_vulkan.h"
++
++#include "drivers/vulkan/rendering_context_driver_vulkan.h"
++
++void RenderingNativeSurfaceVulkan::_bind_methods() {
++	ClassDB::bind_static_method("RenderingNativeSurfaceVulkan", D_METHOD("create", "vulkan_surface"), &RenderingNativeSurfaceVulkan::create_api);
++}
++
++Ref<RenderingNativeSurfaceVulkan> RenderingNativeSurfaceVulkan::create_api(GDExtensionPtr<const void> p_vulkan_surface) {
++	Ref<RenderingNativeSurfaceVulkan> result = nullptr;
++#ifdef VULKAN_ENABLED
++	result = RenderingNativeSurfaceVulkan::create((VkSurfaceKHR)p_vulkan_surface.operator const void *());
++#endif
++	return result;
++}
++
++#ifdef VULKAN_ENABLED
++
++Ref<RenderingNativeSurfaceVulkan> RenderingNativeSurfaceVulkan::create(VkSurfaceKHR p_vulkan_surface) {
++	Ref<RenderingNativeSurfaceVulkan> result = memnew(RenderingNativeSurfaceVulkan);
++	result->vulkan_surface = p_vulkan_surface;
++	return result;
++}
++
++#endif
++
++void *RenderingNativeSurfaceVulkan::get_native_id() const {
++#if defined(VULKAN_ENABLED)
++	return (void *)vulkan_surface;
++#else
++	return nullptr;
++#endif
++}
++
++RenderingContextDriver *RenderingNativeSurfaceVulkan::create_rendering_context(const String &p_driver_name) {
++#if defined(VULKAN_ENABLED)
++	if (p_driver_name == "vulkan") {
++		return memnew(RenderingContextDriverVulkan);
++	}
++#endif
++	return nullptr;
++}
++
++RenderingNativeSurfaceVulkan::RenderingNativeSurfaceVulkan() {
++	// Does nothing.
++}
++
++RenderingNativeSurfaceVulkan::~RenderingNativeSurfaceVulkan() {
++	// Does nothing.
++}
+diff --git a/drivers/vulkan/rendering_native_surface_vulkan.h b/drivers/vulkan/rendering_native_surface_vulkan.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..35853d75e11d89a3aed57bacbbc9cb905ca26a4a
+--- /dev/null
++++ b/drivers/vulkan/rendering_native_surface_vulkan.h
+@@ -0,0 +1,66 @@
++/**************************************************************************/
++/*  rendering_native_surface_vulkan.h                                     */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#include "core/variant/native_ptr.h"
++#include "servers/rendering/rendering_native_surface.h"
++
++#ifdef VULKAN_ENABLED
++#include "drivers/vulkan/godot_vulkan.h"
++#endif
++
++class RenderingNativeSurfaceVulkan : public RenderingNativeSurface {
++	GDCLASS(RenderingNativeSurfaceVulkan, RenderingNativeSurface);
++
++	static void _bind_methods();
++
++#ifdef VULKAN_ENABLED
++	VkSurfaceKHR vulkan_surface = VK_NULL_HANDLE;
++#endif
++
++public:
++	static Ref<RenderingNativeSurfaceVulkan> create_api(GDExtensionPtr<const void> vulkan_surface);
++
++#ifdef VULKAN_ENABLED
++	static Ref<RenderingNativeSurfaceVulkan> create(VkSurfaceKHR vulkan_surface);
++
++	VkSurfaceKHR get_vulkan_surface() const {
++		return vulkan_surface;
++	}
++#endif
++
++	void *get_native_id() const override;
++
++	RenderingContextDriver *create_rendering_context(const String &p_driver_name) override;
++
++	RenderingNativeSurfaceVulkan();
++	~RenderingNativeSurfaceVulkan();
++};
+diff --git a/main/main.cpp b/main/main.cpp
+index b37c8bf2c5b51fda79908b36403a8e7861e71bc5..80179855d8dce01fd2ea0d19a2c02086e1f677d2 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -902,6 +902,7 @@ void Main::test_cleanup() {
+ 	GDExtensionManager::get_singleton()->deinitialize_extensions(GDExtension::INITIALIZATION_LEVEL_SERVERS);
+ 	uninitialize_modules(MODULE_INITIALIZATION_LEVEL_SERVERS);
+ 	unregister_server_types();
++	unregister_core_server_types();
+ 
+ 	EngineDebugger::deinitialize();
+ 	OS::get_singleton()->finalize();
+@@ -1028,6 +1029,8 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 	register_core_types();
+ 	register_core_driver_types();
+ 
++	register_core_platform_apis();
++
+ 	MAIN_PRINT("Main: Initialize Globals");
+ 
+ 	input_map = memnew(InputMap);
+@@ -1479,12 +1482,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 			display_driver = NULL_DISPLAY_DRIVER;
+ 
+ 		} else if (arg == "--embedded") { // Enable embedded mode.
+-#ifdef MACOS_ENABLED
+ 			display_driver = EMBEDDED_DISPLAY_DRIVER;
+-#else
+-			OS::get_singleton()->print("--embedded is only supported on macOS, aborting.\n");
+-			goto error;
+-#endif
+ 		} else if (arg == "--log-file") { // write to log file
+ 
+ 			if (N) {
+@@ -3038,6 +3036,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 		}
+ 	}
+ 
++	// Register Core Server Types
++	register_core_server_types();
++
+ #if defined(STEAMAPI_ENABLED)
+ 	if (editor || project_manager) {
+ 		steam_tracker = memnew(SteamTracker);
+@@ -4024,7 +4025,7 @@ void Main::setup_boot_logo() {
+ 		boot_bg_color = GLOBAL_DEF_BASIC("application/boot_splash/bg_color", (editor || project_manager) ? boot_splash_editor_bg_color : boot_splash_bg_color);
+ #endif
+ 		if (boot_logo.is_valid()) {
+-			RenderingServer::get_singleton()->set_boot_image_with_stretch(boot_logo, boot_bg_color, boot_stretch_mode, boot_logo_filter);
++			RenderingServer::get_singleton()->set_boot_image_with_stretch(boot_logo, boot_bg_color, boot_stretch_mode, DisplayServerEnums::MAIN_WINDOW_ID, boot_logo_filter);
+ 
+ 		} else {
+ #ifndef NO_DEFAULT_BOOT_LOGO
+@@ -4038,7 +4039,7 @@ void Main::setup_boot_logo() {
+ 			MAIN_PRINT("Main: ClearColor");
+ 			RenderingServer::get_singleton()->set_default_clear_color(boot_bg_color);
+ 			MAIN_PRINT("Main: Image");
+-			RenderingServer::get_singleton()->set_boot_image_with_stretch(splash, boot_bg_color, RSE::SPLASH_STRETCH_MODE_DISABLED);
++			RenderingServer::get_singleton()->set_boot_image_with_stretch(splash, boot_bg_color, RSE::SPLASH_STRETCH_MODE_DISABLED, DisplayServerEnums::MAIN_WINDOW_ID);
+ #endif
+ 		}
+ 
+@@ -5385,6 +5386,7 @@ void Main::cleanup(bool p_force) {
+ 	GDExtensionManager::get_singleton()->deinitialize_extensions(GDExtension::INITIALIZATION_LEVEL_SERVERS);
+ 	uninitialize_modules(MODULE_INITIALIZATION_LEVEL_SERVERS);
+ 	unregister_server_types();
++	unregister_core_server_types();
+ 
+ 	EngineDebugger::deinitialize();
+ 
+diff --git a/scene/main/window.cpp b/scene/main/window.cpp
+index 0c534726b4b799c80c380380871b3150a068cede..8b417ee7829028f0219a4c4f9027f8b6da1e7bbf 100644
+--- a/scene/main/window.cpp
++++ b/scene/main/window.cpp
+@@ -753,6 +753,17 @@ bool Window::is_in_edited_scene_root() const {
+ 
+ void Window::_make_window() {
+ 	ERR_FAIL_COND(window_id != DisplayServerEnums::INVALID_WINDOW_ID);
++	if (native_surface.is_valid()) {
++		window_id = DisplayServer::get_singleton()->create_native_window(native_surface);
++		ERR_FAIL_COND(window_id == DisplayServerEnums::INVALID_WINDOW_ID);
++
++		_update_window_size();
++
++		_update_window_callbacks();
++
++		RS::get_singleton()->viewport_set_update_mode(get_viewport_rid(), RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
++		return;
++	}
+ 
+ 	if (transient && transient_to_focused) {
+ 		_make_transient();
+@@ -817,6 +828,13 @@ void Window::_update_from_window() {
+ 
+ void Window::_clear_window() {
+ 	ERR_FAIL_COND(window_id == DisplayServerEnums::INVALID_WINDOW_ID);
++	if (native_surface.is_valid()) {
++		DisplayServer::get_singleton()->delete_native_window(window_id);
++		window_id = DisplayServerEnums::INVALID_WINDOW_ID;
++
++		RS::get_singleton()->viewport_set_update_mode(get_viewport_rid(), RSE::VIEWPORT_UPDATE_DISABLED);
++		return;
++	}
+ 
+ 	bool had_focus = has_focus();
+ 
+@@ -1063,6 +1081,11 @@ void Window::_accessibility_notify_exit(Node *p_node) {
+ 
+ void Window::set_visible(bool p_visible) {
+ 	ERR_MAIN_THREAD_GUARD;
++	if (native_surface.is_valid()) {
++		visible = true;
++		return;
++	}
++
+ 	if (visible == p_visible) {
+ 		return;
+ 	}
+@@ -1167,6 +1190,33 @@ void Window::_clear_transient() {
+ 	}
+ }
+ 
++void Window::set_native_surface(Ref<RenderingNativeSurface> p_native_surface) {
++	Ref<RenderingNativeSurface> new_native_handle = p_native_surface;
++	if (new_native_handle == native_surface) {
++		return;
++	}
++	if (!initialized) {
++		native_surface = new_native_handle;
++		return;
++	}
++	if (embedder) {
++		embedder->_sub_window_remove(this);
++	} else {
++		_clear_window();
++	}
++	native_surface = new_native_handle;
++	embedder = get_embedder();
++	if (embedder) {
++		embedder->_sub_window_register(this);
++	} else {
++		_make_window();
++	}
++}
++
++Ref<RenderingNativeSurface> Window::get_native_surface() {
++	return native_surface;
++}
++
+ void Window::_make_transient() {
+ 	if (!get_parent()) {
+ 		//main window, can't be transient
+@@ -1539,6 +1589,10 @@ Viewport *Window::get_embedder() const {
+ 		return nullptr;
+ 	}
+ 
++	if (native_surface.is_valid()) {
++		return nullptr;
++	}
++
+ 	Viewport *vp = get_parent_viewport();
+ 
+ 	while (vp) {
+@@ -3548,6 +3602,9 @@ void Window::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("set_visible", "visible"), &Window::set_visible);
+ 	ClassDB::bind_method(D_METHOD("is_visible"), &Window::is_visible);
+ 
++	ClassDB::bind_method(D_METHOD("set_native_surface", "native_surface"), &Window::set_native_surface);
++	ClassDB::bind_method(D_METHOD("get_native_surface"), &Window::get_native_surface);
++
+ 	ClassDB::bind_method(D_METHOD("hide"), &Window::hide);
+ 	ClassDB::bind_method(D_METHOD("show"), &Window::show);
+ 
+diff --git a/scene/main/window.h b/scene/main/window.h
+index d8a29fe52fc4980d8abf81c2cda31d212665824b..19740b233719f208dffe302bc1c3cfbf85154fe6 100644
+--- a/scene/main/window.h
++++ b/scene/main/window.h
+@@ -33,6 +33,7 @@
+ #include "scene/main/viewport.h"
+ #include "scene/resources/theme.h"
+ #include "servers/display/display_server_enums.h"
++#include "servers/rendering/rendering_native_surface.h"
+ 
+ class Font;
+ class StyleBox;
+@@ -193,6 +194,8 @@ private:
+ 
+ 	void _update_window_callbacks();
+ 
++	Ref<RenderingNativeSurface> native_surface;
++
+ 	Window *transient_parent = nullptr;
+ 	Window *exclusive_child = nullptr;
+ 	HashSet<Window *> transient_children;
+@@ -371,6 +374,9 @@ public:
+ 	virtual void set_visible(bool p_visible);
+ 	bool is_visible() const;
+ 
++	void set_native_surface(Ref<RenderingNativeSurface> p_native_surface);
++	Ref<RenderingNativeSurface> get_native_surface();
++
+ 	void update_mouse_cursor_state() override;
+ 
+ 	void show();
+diff --git a/servers/display/display_server.cpp b/servers/display/display_server.cpp
+index bf9e31def4fadcf3a2b5c3810606889be2b78e49..f85c2bb8bdb033272f434bb68c69999e6279421e 100644
+--- a/servers/display/display_server.cpp
++++ b/servers/display/display_server.cpp
+@@ -613,6 +613,18 @@ DisplayServerEnums::WindowID DisplayServer::create_sub_window(DisplayServerEnums
+ 	ERR_FAIL_V_MSG(DisplayServerEnums::INVALID_WINDOW_ID, "Sub-windows not supported by this display server.");
+ }
+ 
++DisplayServerEnums::WindowID DisplayServer::create_native_window(Ref<RenderingNativeSurface> p_native_window) {
++	ERR_FAIL_V_MSG(DisplayServerEnums::INVALID_WINDOW_ID, "Native windows not supported by this display server.");
++}
++
++bool DisplayServer::is_native_window(DisplayServerEnums::WindowID p_id) {
++	ERR_FAIL_V_MSG(false, "Native windows not supported by this display server.");
++}
++
++void DisplayServer::delete_native_window(DisplayServerEnums::WindowID p_id) {
++	ERR_FAIL_MSG("Native windows not supported by this display server.");
++}
++
+ void DisplayServer::show_window(DisplayServerEnums::WindowID p_id) {
+ 	ERR_FAIL_MSG("Sub-windows not supported by this display server.");
+ }
+@@ -1252,6 +1264,15 @@ void DisplayServer::swap_buffers() {
+ 	WARN_PRINT("Swap buffers not supported by this display server.");
+ }
+ 
++uint64_t DisplayServer::get_native_window_id(DisplayServerEnums::WindowID p_id) const {
++	WARN_PRINT("Native window id not supported by this display server.");
++	return 0;
++}
++
++bool DisplayServer::is_rendering_flipped() const {
++	return true;
++}
++
+ void DisplayServer::set_native_icon(const String &p_filename) {
+ 	WARN_PRINT("Native icon not supported by this display server.");
+ }
+@@ -1260,6 +1281,26 @@ void DisplayServer::set_icon(const Ref<Image> &p_icon) {
+ 	WARN_PRINT("Icon not supported by this display server.");
+ }
+ 
++void DisplayServer::mouse_button(int p_x, int p_y, MouseButton p_mouse_button_index, bool p_pressed, bool p_double_click, bool p_cancelled, DisplayServerEnums::WindowID p_window) {
++	WARN_PRINT("Mouse button not supported by this display server.");
++}
++
++void DisplayServer::mouse_motion(int p_prev_x, int p_prev_y, int p_x, int p_y, DisplayServerEnums::WindowID p_window) {
++	WARN_PRINT("Mouse motion not supported by this display server.");
++}
++
++void DisplayServer::touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_double_click, DisplayServerEnums::WindowID p_window) {
++	WARN_PRINT("Touch press not supported by this display server.");
++}
++
++void DisplayServer::touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt, DisplayServerEnums::WindowID p_window) {
++	WARN_PRINT("Touch drag not supported by this display server.");
++}
++
++void DisplayServer::key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, BitField<KeyModifierMask> p_modifiers, bool p_pressed, KeyLocation p_location, DisplayServerEnums::WindowID p_window) {
++	WARN_PRINT("Key press not supported by this display server.");
++}
++
+ DisplayServerEnums::IndicatorID DisplayServer::create_status_indicator(const Ref<Texture2D> &p_icon, const String &p_tooltip, const Callable &p_callback) {
+ 	WARN_PRINT("Status indicator not supported by this display server.");
+ 	return DisplayServerEnums::INVALID_INDICATOR_ID;
+@@ -1715,6 +1756,12 @@ void DisplayServer::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("set_native_icon", "filename"), &DisplayServer::set_native_icon);
+ 	ClassDB::bind_method(D_METHOD("set_icon", "image"), &DisplayServer::set_icon);
+ 
++	ClassDB::bind_method(D_METHOD("mouse_button", "x", "y", "mouse_button_index", "pressed", "double_click", "cancelled", "window"), &DisplayServer::mouse_button);
++	ClassDB::bind_method(D_METHOD("mouse_motion", "prev_x", "prev_y", "x", "y", "window"), &DisplayServer::mouse_motion);
++	ClassDB::bind_method(D_METHOD("touch_press", "idx", "x", "y", "pressed", "double_click", "window"), &DisplayServer::touch_press);
++	ClassDB::bind_method(D_METHOD("touch_drag", "idx", "prev_x", "prev_y", "x", "y", "pressure", "tilt", "window"), &DisplayServer::touch_drag);
++	ClassDB::bind_method(D_METHOD("key", "key", "char", "unshifted", "physical", "modifiers", "pressed", "location", "window"), &DisplayServer::key);
++
+ 	ClassDB::bind_method(D_METHOD("create_status_indicator", "icon", "tooltip", "callback"), &DisplayServer::create_status_indicator);
+ 	ClassDB::bind_method(D_METHOD("status_indicator_set_icon", "id", "icon"), &DisplayServer::status_indicator_set_icon);
+ 	ClassDB::bind_method(D_METHOD("status_indicator_set_tooltip", "id", "tooltip"), &DisplayServer::status_indicator_set_tooltip);
+diff --git a/servers/display/display_server.h b/servers/display/display_server.h
+index afdec9146b7f8da62c0282f0637a7e2c8fa36c83..b4e1d03a3669b291ee52f4a5ffe2a87849a767b2 100644
+--- a/servers/display/display_server.h
++++ b/servers/display/display_server.h
+@@ -39,6 +39,7 @@
+ #include "core/variant/callable.h"
+ #include "core/variant/typed_array.h"
+ #include "servers/display/display_server_enums.h"
++#include "servers/rendering/rendering_native_surface.h"
+ 
+ class NativeMenu;
+ class Texture2D;
+@@ -115,6 +116,13 @@ public:
+ 	virtual void set_native_icon(const String &p_filename);
+ 	virtual void set_icon(const Ref<Image> &p_icon);
+ 
++	virtual void mouse_button(int p_x, int p_y, MouseButton p_mouse_button_index, bool p_pressed, bool p_double_click, bool p_cancelled, DisplayServerEnums::WindowID p_window);
++	virtual void mouse_motion(int p_prev_x, int p_prev_y, int p_x, int p_y, DisplayServerEnums::WindowID p_window);
++
++	virtual void touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_double_click, DisplayServerEnums::WindowID p_window);
++	virtual void touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt, DisplayServerEnums::WindowID p_window);
++	virtual void key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, BitField<KeyModifierMask> p_modifiers, bool p_pressed, KeyLocation p_location = KeyLocation::UNSPECIFIED, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID);
++
+ 	virtual bool has_feature(DisplayServerEnums::Feature p_feature) const = 0;
+ 
+ 	virtual void process_events() = 0;
+@@ -122,6 +130,9 @@ public:
+ 
+ 	virtual void release_rendering_thread();
+ 	virtual void swap_buffers();
++	virtual uint64_t get_native_window_id(DisplayServerEnums::WindowID = DisplayServerEnums::MAIN_WINDOW_ID) const;
++
++	virtual bool is_rendering_flipped() const;
+ 
+ 	virtual void beep() const;
+ 
+@@ -379,6 +390,10 @@ public:
+ 	virtual void show_window(DisplayServerEnums::WindowID p_id);
+ 	virtual void delete_sub_window(DisplayServerEnums::WindowID p_id);
+ 
++	virtual DisplayServerEnums::WindowID create_native_window(Ref<RenderingNativeSurface> p_native_window);
++	virtual bool is_native_window(DisplayServerEnums::WindowID p_id);
++	virtual void delete_native_window(DisplayServerEnums::WindowID p_id);
++
+ 	virtual DisplayServerEnums::WindowID window_get_active_popup() const { return DisplayServerEnums::INVALID_WINDOW_ID; }
+ 	virtual void window_set_popup_safe_rect(DisplayServerEnums::WindowID p_window, const Rect2i &p_rect) {}
+ 	virtual Rect2i window_get_popup_safe_rect(DisplayServerEnums::WindowID p_window) const { return Rect2i(); }
+@@ -646,6 +661,9 @@ public:
+ 	virtual void accessibility_update_set_background_color(const RID &p_id, const Color &p_color);
+ 	virtual void accessibility_update_set_foreground_color(const RID &p_id, const Color &p_color);
+ #endif // DISABLE_DEPRECATED
++
++	virtual void pre_draw_viewport(RID p_render_target) {}
++	virtual void post_draw_viewport(RID p_render_target) {}
+ };
+ 
+ VARIANT_ENUM_CAST_EXT(DisplayServerEnums::Feature, DisplayServer::Feature)
+diff --git a/servers/display/display_server_embedded.cpp b/servers/display/display_server_embedded.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..99717e8dc7e91514227b9ab2079a26a761176224
+--- /dev/null
++++ b/servers/display/display_server_embedded.cpp
+@@ -0,0 +1,828 @@
++/**************************************************************************/
++/*  display_server_embedded.cpp                                           */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "display_server_embedded.h"
++
++#include "core/config/project_settings.h"
++#include "core/io/file_access_pack.h"
++#include "core/os/os.h"
++#include "servers/display/native_menu.h"
++
++#ifdef RD_ENABLED
++#if defined(VULKAN_ENABLED)
++#include "drivers/vulkan/godot_vulkan.h"
++#endif // VULKAN_ENABLED
++#endif // RD_ENABLED
++
++Ref<RenderingNativeSurface> DisplayServerEmbedded::native_surface = nullptr;
++
++DisplayServerEmbedded *DisplayServerEmbedded::get_singleton() {
++	return (DisplayServerEmbedded *)DisplayServer::get_singleton();
++}
++
++void DisplayServerEmbedded::set_native_surface(Ref<RenderingNativeSurface> p_native_surface) {
++	native_surface = p_native_surface;
++}
++
++void DisplayServerEmbedded::set_screen_get_dpi_callback(Callable p_callback) {
++	screen_get_dpi_callback = p_callback;
++}
++
++void DisplayServerEmbedded::set_screen_get_size_callback(Callable p_callback) {
++	screen_get_size_callback = p_callback;
++}
++
++void DisplayServerEmbedded::set_screen_get_scale_callback(Callable p_callback) {
++	screen_get_scale_callback = p_callback;
++}
++
++void DisplayServerEmbedded::_bind_methods() {
++	ClassDB::bind_static_method("DisplayServerEmbedded", D_METHOD("set_native_surface", "native_surface"), &DisplayServerEmbedded::set_native_surface);
++	ClassDB::bind_static_method("DisplayServerEmbedded", D_METHOD("get_singleton"), &DisplayServerEmbedded::get_singleton);
++	ClassDB::bind_static_method("DisplayServerEmbedded", D_METHOD("set_screen_get_dpi_callback", "callback"), &DisplayServerEmbedded::set_screen_get_dpi_callback);
++	ClassDB::bind_static_method("DisplayServerEmbedded", D_METHOD("set_screen_get_size_callback", "callback"), &DisplayServerEmbedded::set_screen_get_size_callback);
++	ClassDB::bind_static_method("DisplayServerEmbedded", D_METHOD("set_screen_get_scale_callback", "callback"), &DisplayServerEmbedded::set_screen_get_scale_callback);
++	ClassDB::bind_method(D_METHOD("resize_window", "size", "id"), &DisplayServerEmbedded::resize_window);
++	ClassDB::bind_method(D_METHOD("set_content_scale", "content_scale"), &DisplayServerEmbedded::set_content_scale);
++	ClassDB::bind_method(D_METHOD("touches_canceled", "idx", "window"), &DisplayServerEmbedded::touches_canceled);
++}
++
++DisplayServerEmbedded::DisplayServerEmbedded(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, Error &r_error) {
++	ERR_FAIL_COND_MSG(native_surface.is_null(), "Native surface has not been set.");
++
++	rendering_driver = p_rendering_driver;
++
++	native_menu = memnew(NativeMenu);
++
++#if defined(RD_ENABLED)
++	rendering_context = nullptr;
++	rendering_device = nullptr;
++
++	if (rendering_driver == "vulkan" || rendering_driver == "metal" || rendering_driver == "d3d12") {
++		rendering_context = native_surface->create_rendering_context(rendering_driver);
++	}
++
++	if (rendering_context) {
++		if (rendering_context->initialize() != OK) {
++			ERR_PRINT(vformat("Failed to initialize %s context", rendering_driver));
++			memdelete(rendering_context);
++			rendering_context = nullptr;
++			return;
++		}
++
++		if (create_native_window(native_surface) != DisplayServerEnums::MAIN_WINDOW_ID) {
++			ERR_PRINT(vformat("Failed to create %s window.", rendering_driver));
++			memdelete(rendering_context);
++			rendering_context = nullptr;
++			r_error = ERR_UNAVAILABLE;
++			return;
++		}
++
++		rendering_device = memnew(RenderingDevice);
++
++		rendering_device->initialize(rendering_context, DisplayServerEnums::MAIN_WINDOW_ID);
++		rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
++
++		RendererCompositorRD::make_current();
++	}
++#endif
++
++#if defined(GLES3_ENABLED)
++	if (rendering_driver.contains("opengl3")) {
++		PackedStringArray driver_candidates;
++		driver_candidates.push_back(rendering_driver);
++#ifdef ANGLE_ENABLED
++		if (rendering_driver != "opengl3_angle") {
++			driver_candidates.push_back("opengl3_angle");
++		}
++#endif
++		for (int i = 0; i < driver_candidates.size(); ++i) {
++			String driver_candidate = driver_candidates[i];
++			print_verbose(vformat("Initializing driver: %s", driver_candidate));
++
++			gl_manager = native_surface->create_gl_manager(driver_candidate);
++			if (gl_manager == nullptr) {
++				ERR_PRINT(vformat("Unable to instantiate GL Manager for driver: %s", driver_candidate));
++				continue;
++			}
++			if (gl_manager->initialize() != OK || gl_manager->open_display(nullptr) != OK) {
++				memdelete(gl_manager);
++				gl_manager = nullptr;
++				continue;
++			}
++
++			if (create_native_window(native_surface) != DisplayServerEnums::MAIN_WINDOW_ID) {
++				ERR_PRINT(vformat("Failed to create main window with driver: %s", driver_candidate));
++				memdelete(gl_manager);
++				gl_manager = nullptr;
++				continue;
++			}
++
++			bool validation_result = gl_manager->validate_driver();
++			if (!validation_result) {
++				print_verbose(vformat("GL driver validation failed: %s", driver_candidate));
++			}
++			if (validation_result) {
++				print_verbose(vformat("GL driver accepted: %s", driver_candidate));
++				rendering_driver = driver_candidate;
++				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
++				break;
++			}
++
++			gl_manager->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
++			window_id_counter = DisplayServerEnums::MAIN_WINDOW_ID;
++			memdelete(gl_manager);
++			gl_manager = nullptr;
++		}
++
++		if (gl_manager == nullptr) {
++			ERR_PRINT("Unable to initialize the display server with any of the OpenGL drivers.");
++			r_error = ERR_UNAVAILABLE;
++			return;
++		}
++	}
++#endif
++
++	Input::get_singleton()->set_event_dispatch_function(_dispatch_input_events);
++
++	r_error = OK;
++}
++
++DisplayServerEmbedded::~DisplayServerEmbedded() {
++	if (native_menu) {
++		memdelete(native_menu);
++		native_menu = nullptr;
++	}
++
++#if defined(RD_ENABLED)
++	if (rendering_device) {
++		rendering_device->screen_free(DisplayServerEnums::MAIN_WINDOW_ID);
++		memdelete(rendering_device);
++		rendering_device = nullptr;
++	}
++
++	if (rendering_context) {
++		rendering_context->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
++		memdelete(rendering_context);
++		rendering_context = nullptr;
++	}
++#endif
++
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		gl_manager->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
++		memdelete(gl_manager);
++		gl_manager = nullptr;
++	}
++#endif
++	// Release native surface
++	native_surface = nullptr;
++}
++
++DisplayServer *DisplayServerEmbedded::create_func(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t /* p_parent_window */, Error &r_error) {
++	return memnew(DisplayServerEmbedded(p_rendering_driver, p_mode, p_vsync_mode, p_flags, p_position, p_resolution, p_screen, p_context, r_error));
++}
++
++Vector<String> DisplayServerEmbedded::get_rendering_drivers_func() {
++	Vector<String> drivers;
++
++#if defined(VULKAN_ENABLED)
++	drivers.push_back("vulkan");
++#endif
++#if defined(METAL_ENABLED)
++	drivers.push_back("metal");
++#endif
++#if defined(GLES3_ENABLED)
++	drivers.push_back("opengl3");
++#endif
++#if defined(ANGLE_ENABLED)
++	drivers.push_back("opengl3_angle");
++#endif
++	return drivers;
++}
++
++void DisplayServerEmbedded::register_embedded_driver() {
++	register_create_function("embedded", create_func, get_rendering_drivers_func);
++}
++
++// MARK: Events
++
++void DisplayServerEmbedded::window_set_rect_changed_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
++	window_resize_callbacks[p_window] = p_callable;
++}
++
++void DisplayServerEmbedded::window_set_window_event_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
++	window_event_callbacks[p_window] = p_callable;
++}
++void DisplayServerEmbedded::window_set_input_event_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
++	input_event_callbacks[p_window] = p_callable;
++}
++
++void DisplayServerEmbedded::window_set_input_text_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
++	input_text_callbacks[p_window] = p_callable;
++}
++
++void DisplayServerEmbedded::window_set_drop_files_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++void DisplayServerEmbedded::process_events() {
++	Input::get_singleton()->flush_buffered_events();
++}
++
++void DisplayServerEmbedded::_dispatch_input_events(const Ref<InputEvent> &p_event) {
++	Ref<InputEventFromWindow> event_from_window = p_event;
++	DisplayServerEnums::WindowID window_id = DisplayServerEnums::INVALID_WINDOW_ID;
++	if (event_from_window.is_valid()) {
++		window_id = event_from_window->get_window_id();
++	}
++	DisplayServerEmbedded::get_singleton()->send_input_event(p_event, window_id);
++}
++
++void DisplayServerEmbedded::send_input_event(const Ref<InputEvent> &p_event, DisplayServerEnums::WindowID p_id) const {
++	if (p_id != DisplayServerEnums::INVALID_WINDOW_ID) {
++		_window_callback(input_event_callbacks[p_id], p_event);
++	} else {
++		for (const KeyValue<DisplayServerEnums::WindowID, Callable> &E : input_event_callbacks) {
++			_window_callback(E.value, p_event);
++		}
++	}
++}
++
++void DisplayServerEmbedded::send_input_text(const String &p_text, DisplayServerEnums::WindowID p_id) const {
++	_window_callback(input_text_callbacks[p_id], p_text);
++}
++
++void DisplayServerEmbedded::send_window_event(DisplayServerEnums::WindowEvent p_event, DisplayServerEnums::WindowID p_id) const {
++	_window_callback(window_event_callbacks[p_id], int(p_event));
++}
++
++void DisplayServerEmbedded::_window_callback(const Callable &p_callable, const Variant &p_arg) const {
++	if (!p_callable.is_null()) {
++		p_callable.call(p_arg);
++	}
++}
++
++// MARK: - Input
++
++// MARK: Mouse
++
++void DisplayServerEmbedded::mouse_set_mode(DisplayServerEnums::MouseMode p_mode) {
++	mouse_mode = p_mode;
++}
++
++DisplayServerEnums::MouseMode DisplayServerEmbedded::mouse_get_mode() const {
++	return mouse_mode;
++}
++
++Point2i DisplayServerEmbedded::mouse_get_position() const {
++	return mouse_position;
++}
++
++BitField<MouseButtonMask> DisplayServerEmbedded::mouse_get_button_state() const {
++	return mouse_button_state;
++}
++
++void DisplayServerEmbedded::mouse_button(int p_x, int p_y, MouseButton p_mouse_button_index, bool p_pressed, bool p_double_click, bool p_cancelled, DisplayServerEnums::WindowID p_window) {
++	Ref<InputEventMouseButton> ev;
++	ev.instantiate();
++
++	ev->set_window_id(p_window);
++	ev->set_button_index(p_mouse_button_index);
++	ev->set_pressed(p_pressed);
++	ev->set_double_click(p_double_click);
++	ev->set_canceled(p_cancelled);
++	ev->set_position(Vector2(p_x, p_y));
++	mouse_position = Point2i(p_x, p_y);
++
++	if (ev->is_pressed()) {
++		mouse_button_state.set_flag(mouse_button_to_mask(ev->get_button_index()));
++	} else {
++		mouse_button_state.clear_flag(mouse_button_to_mask(ev->get_button_index()));
++	}
++	ev->set_button_mask(mouse_button_state);
++
++	perform_event(ev);
++}
++
++void DisplayServerEmbedded::mouse_motion(int p_prev_x, int p_prev_y, int p_x, int p_y, DisplayServerEnums::WindowID p_window) {
++	Ref<InputEventMouseMotion> ev;
++	ev.instantiate();
++
++	ev->set_window_id(p_window);
++	ev->set_position(Vector2(p_x, p_y));
++
++	mouse_position = Point2i(p_x, p_y);
++
++	ev->set_relative(Vector2(p_x - p_prev_x, p_y - p_prev_y));
++	ev->set_button_mask(mouse_button_state);
++
++	perform_event(ev);
++}
++
++// MARK: Touches
++
++void DisplayServerEmbedded::touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_double_click, DisplayServerEnums::WindowID p_window) {
++	Ref<InputEventScreenTouch> ev;
++	ev.instantiate();
++
++	ev->set_window_id(p_window);
++	ev->set_index(p_idx);
++	ev->set_pressed(p_pressed);
++	ev->set_position(Vector2(p_x, p_y));
++	ev->set_double_tap(p_double_click);
++	perform_event(ev);
++}
++
++void DisplayServerEmbedded::touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt, DisplayServerEnums::WindowID p_window) {
++	Ref<InputEventScreenDrag> ev;
++	ev.instantiate();
++	ev->set_window_id(p_window);
++	ev->set_index(p_idx);
++	ev->set_pressure(p_pressure);
++	ev->set_tilt(p_tilt);
++	ev->set_position(Vector2(p_x, p_y));
++	ev->set_relative(Vector2(p_x - p_prev_x, p_y - p_prev_y));
++	ev->set_relative_screen_position(ev->get_relative());
++	perform_event(ev);
++}
++
++void DisplayServerEmbedded::perform_event(const Ref<InputEvent> &p_event) {
++	Input::get_singleton()->parse_input_event(p_event);
++}
++
++void DisplayServerEmbedded::touches_canceled(int p_idx, DisplayServerEnums::WindowID p_window) {
++	touch_press(p_idx, -1, -1, false, false, p_window);
++}
++
++void DisplayServerEmbedded::key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, BitField<KeyModifierMask> p_modifiers, bool p_pressed, KeyLocation p_location, DisplayServerEnums::WindowID p_window) {
++	Ref<InputEventKey> ev;
++	ev.instantiate();
++	ev->set_window_id(p_window);
++	ev->set_echo(false);
++	ev->set_pressed(p_pressed);
++	ev->set_keycode(fix_keycode(p_char, p_key));
++	if (p_key != Key::SHIFT) {
++		ev->set_shift_pressed(p_modifiers.has_flag(KeyModifierMask::SHIFT));
++	}
++	if (p_key != Key::CTRL) {
++		ev->set_ctrl_pressed(p_modifiers.has_flag(KeyModifierMask::CTRL));
++	}
++	if (p_key != Key::ALT) {
++		ev->set_alt_pressed(p_modifiers.has_flag(KeyModifierMask::ALT));
++	}
++	if (p_key != Key::META) {
++		ev->set_meta_pressed(p_modifiers.has_flag(KeyModifierMask::META));
++	}
++	ev->set_key_label(p_unshifted);
++	ev->set_physical_keycode(p_physical);
++	ev->set_location(p_location);
++	ev->set_unicode(fix_unicode(p_char));
++	perform_event(ev);
++}
++
++// MARK: -
++
++bool DisplayServerEmbedded::has_feature(DisplayServerEnums::Feature p_feature) const {
++	switch (p_feature) {
++#ifndef DISABLE_DEPRECATED
++		case DisplayServerEnums::FEATURE_GLOBAL_MENU: {
++			return (native_menu && native_menu->has_feature(NativeMenu::FEATURE_GLOBAL_MENU));
++		} break;
++#endif
++		case DisplayServerEnums::FEATURE_CURSOR_SHAPE:
++		// case DisplayServerEnums::FEATURE_CUSTOM_CURSOR_SHAPE:
++		// case DisplayServerEnums::FEATURE_HIDPI:
++		// case DisplayServerEnums::FEATURE_ICON:
++		// case DisplayServerEnums::FEATURE_IME:
++		case DisplayServerEnums::FEATURE_MOUSE:
++		// case DisplayServerEnums::FEATURE_MOUSE_WARP:
++		// case DisplayServerEnums::FEATURE_NATIVE_DIALOG:
++		// case DisplayServerEnums::FEATURE_NATIVE_ICON:
++		// case DisplayServerEnums::FEATURE_WINDOW_TRANSPARENCY:
++		//case DisplayServerEnums::FEATURE_CLIPBOARD:
++		//case DisplayServerEnums::FEATURE_KEEP_SCREEN_ON:
++		//case DisplayServerEnums::FEATURE_ORIENTATION:
++		//case DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD:
++		//case DisplayServerEnums::FEATURE_TEXT_TO_SPEECH:
++		case DisplayServerEnums::FEATURE_NATIVE_WINDOWS:
++		case DisplayServerEnums::FEATURE_TOUCHSCREEN:
++			return true;
++		default:
++			return false;
++	}
++}
++
++String DisplayServerEmbedded::get_name() const {
++	return "embedded";
++}
++
++int DisplayServerEmbedded::get_screen_count() const {
++	return 1;
++}
++
++int DisplayServerEmbedded::get_primary_screen() const {
++	return 0;
++}
++
++Point2i DisplayServerEmbedded::screen_get_position(int p_screen) const {
++	return Size2i();
++}
++
++Size2i DisplayServerEmbedded::screen_get_size(int p_screen) const {
++	if (screen_get_size_callback.is_valid()) {
++		return screen_get_size_callback.call(p_screen);
++	}
++	return window_get_size(DisplayServerEnums::MAIN_WINDOW_ID);
++}
++
++Rect2i DisplayServerEmbedded::screen_get_usable_rect(int p_screen) const {
++	return Rect2i(screen_get_position(p_screen), screen_get_size(p_screen));
++}
++
++int DisplayServerEmbedded::screen_get_dpi(int p_screen) const {
++	if (screen_get_dpi_callback.is_valid()) {
++		return screen_get_dpi_callback.call(p_screen);
++	}
++	return 96;
++}
++
++float DisplayServerEmbedded::screen_get_scale(int p_screen) const {
++	if (screen_get_scale_callback.is_valid()) {
++		return screen_get_scale_callback.call(p_screen);
++	}
++	return DisplayServer::screen_get_scale(p_screen);
++}
++
++float DisplayServerEmbedded::screen_get_refresh_rate(int p_screen) const {
++	return -1;
++}
++
++Vector<DisplayServerEnums::WindowID> DisplayServerEmbedded::get_window_list() const {
++	Vector<DisplayServerEnums::WindowID> list;
++	for (const KeyValue<DisplayServerEnums::WindowID, Ref<RenderingNativeSurface>> &E : window_surfaces) {
++		list.push_back(E.key);
++	}
++	list.sort();
++	return list;
++}
++
++DisplayServerEnums::WindowID DisplayServerEmbedded::get_window_at_screen_position(const Point2i &p_position) const {
++	return DisplayServerEnums::MAIN_WINDOW_ID;
++}
++
++DisplayServerEnums::WindowID DisplayServerEmbedded::create_native_window(Ref<RenderingNativeSurface> p_native_surface) {
++	ERR_FAIL_COND_V_MSG(p_native_surface.is_null(), DisplayServerEnums::INVALID_WINDOW_ID, "Cannot create a window from an invalid native surface.");
++	ERR_FAIL_COND_V_MSG(surface_to_window_id.has(p_native_surface), DisplayServerEnums::INVALID_WINDOW_ID, "A window already exists for this native surface.");
++
++	DisplayServerEnums::WindowID window_id = window_id_counter++;
++	window_surfaces[window_id] = p_native_surface;
++	surface_to_window_id[p_native_surface] = window_id;
++	auto rollback_window = [&]() {
++		surface_to_window_id.erase(p_native_surface);
++		window_surfaces.erase(window_id);
++	};
++
++#if defined(RD_ENABLED)
++	if (rendering_context) {
++		if (rendering_context->window_create(window_id, p_native_surface) != OK) {
++			rollback_window();
++			ERR_PRINT(vformat("Failed to create native window."));
++			return DisplayServerEnums::INVALID_WINDOW_ID;
++		}
++
++		if (rendering_device) {
++			rendering_device->screen_create(window_id);
++		}
++		return window_id;
++	}
++#endif
++
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		if (gl_manager->window_create(window_id, p_native_surface, 0, 0) != OK) {
++			rollback_window();
++			ERR_PRINT("GL manager failed to create window.");
++			return DisplayServerEnums::INVALID_WINDOW_ID;
++		}
++		gl_manager->window_make_current(window_id);
++		RasterizerGLES3::make_current(false);
++		return window_id;
++	}
++#endif
++	rollback_window();
++	ERR_FAIL_V_MSG(DisplayServerEnums::INVALID_WINDOW_ID, "Cannot create native window with current driver.");
++}
++
++bool DisplayServerEmbedded::is_native_window(DisplayServerEnums::WindowID p_id) {
++	return window_surfaces.has(p_id);
++}
++
++void DisplayServerEmbedded::delete_native_window(DisplayServerEnums::WindowID p_id) {
++	ERR_FAIL_COND_MSG(!window_surfaces.has(p_id), vformat("Native window %d does not exist.", p_id));
++	Ref<RenderingNativeSurface> surface = window_surfaces[p_id];
++
++#if defined(RD_ENABLED)
++	if (rendering_device) {
++		rendering_device->screen_free(p_id);
++	}
++
++	if (rendering_context) {
++		rendering_context->window_destroy(p_id);
++	}
++#endif
++
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		gl_manager->window_destroy(p_id);
++	}
++#endif
++
++	surface_to_window_id.erase(surface);
++	window_surfaces.erase(p_id);
++	window_attached_instance_id.erase(p_id);
++	window_event_callbacks.erase(p_id);
++	window_resize_callbacks.erase(p_id);
++	input_event_callbacks.erase(p_id);
++	input_text_callbacks.erase(p_id);
++	window_sizes.erase(p_id);
++}
++
++int64_t DisplayServerEmbedded::window_get_native_handle(DisplayServerEnums::HandleType p_handle_type, DisplayServerEnums::WindowID p_window) const {
++	switch (p_handle_type) {
++#if defined(GLES3_ENABLED)
++		case DisplayServerEnums::OPENGL_FBO: {
++			if (gl_manager) {
++				return gl_manager->window_get_render_target(p_window);
++			}
++			return 0;
++		}
++		case DisplayServerEnums::WINDOW_HANDLE: {
++			if (gl_manager) {
++				return (int64_t)gl_manager->window_get_color_texture(p_window);
++			}
++			return 0;
++		}
++#endif
++		default: {
++			return 0; // Not supported.
++		}
++	}
++}
++
++void DisplayServerEmbedded::window_attach_instance_id(ObjectID p_instance, DisplayServerEnums::WindowID p_window) {
++	window_attached_instance_id[p_window] = p_instance;
++}
++
++ObjectID DisplayServerEmbedded::window_get_attached_instance_id(DisplayServerEnums::WindowID p_window) const {
++	return window_attached_instance_id[p_window];
++}
++
++void DisplayServerEmbedded::window_set_title(const String &p_title, DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++int DisplayServerEmbedded::window_get_current_screen(DisplayServerEnums::WindowID p_window) const {
++	return DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
++}
++
++void DisplayServerEmbedded::window_set_current_screen(int p_screen, DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++Point2i DisplayServerEmbedded::window_get_position(DisplayServerEnums::WindowID p_window) const {
++	return Point2i();
++}
++
++Point2i DisplayServerEmbedded::window_get_position_with_decorations(DisplayServerEnums::WindowID p_window) const {
++	return Point2i();
++}
++
++void DisplayServerEmbedded::window_set_position(const Point2i &p_position, DisplayServerEnums::WindowID p_window) {
++	// Probably not supported for single window iOS app
++}
++
++void DisplayServerEmbedded::window_set_transient(DisplayServerEnums::WindowID p_window, DisplayServerEnums::WindowID p_parent) {
++	// Not supported
++}
++
++void DisplayServerEmbedded::window_set_max_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++Size2i DisplayServerEmbedded::window_get_max_size(DisplayServerEnums::WindowID p_window) const {
++	return Size2i();
++}
++
++void DisplayServerEmbedded::window_set_min_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++Size2i DisplayServerEmbedded::window_get_min_size(DisplayServerEnums::WindowID p_window) const {
++	return Size2i();
++}
++
++void DisplayServerEmbedded::window_set_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
++	window_sizes[p_window] = p_size;
++}
++
++Size2i DisplayServerEmbedded::window_get_size(DisplayServerEnums::WindowID p_window) const {
++#if defined(RD_ENABLED)
++	if (rendering_context) {
++		uint32_t width = 0;
++		uint32_t height = 0;
++		rendering_context->window_get_size(p_window, width, height);
++		return Size2i(width, height);
++	}
++#endif
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		return gl_manager->window_get_size(p_window);
++	}
++#endif
++	if (window_sizes.has(p_window)) {
++		return window_sizes[p_window];
++	}
++	return Size2i();
++}
++
++Size2i DisplayServerEmbedded::window_get_size_with_decorations(DisplayServerEnums::WindowID p_window) const {
++	return window_get_size(p_window);
++}
++
++void DisplayServerEmbedded::window_set_mode(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++DisplayServerEnums::WindowMode DisplayServerEmbedded::window_get_mode(DisplayServerEnums::WindowID p_window) const {
++	return DisplayServerEnums::WindowMode::WINDOW_MODE_FULLSCREEN;
++}
++
++bool DisplayServerEmbedded::window_is_maximize_allowed(DisplayServerEnums::WindowID p_window) const {
++	return false;
++}
++
++void DisplayServerEmbedded::window_set_flag(DisplayServerEnums::WindowFlags p_flag, bool p_enabled, DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++bool DisplayServerEmbedded::window_get_flag(DisplayServerEnums::WindowFlags p_flag, DisplayServerEnums::WindowID p_window) const {
++	return false;
++}
++
++void DisplayServerEmbedded::window_request_attention(DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++void DisplayServerEmbedded::window_move_to_foreground(DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++bool DisplayServerEmbedded::window_is_focused(DisplayServerEnums::WindowID p_window) const {
++	return true;
++}
++
++float DisplayServerEmbedded::screen_get_max_scale() const {
++	return screen_get_scale(DisplayServerEnums::SCREEN_OF_MAIN_WINDOW);
++}
++
++bool DisplayServerEmbedded::window_can_draw(DisplayServerEnums::WindowID p_window) const {
++	return true;
++}
++
++bool DisplayServerEmbedded::can_any_window_draw() const {
++	return true;
++}
++
++bool DisplayServerEmbedded::is_touchscreen_available() const {
++	return true;
++}
++
++void DisplayServerEmbedded::resize_window(Size2i p_size, DisplayServerEnums::WindowID p_id) {
++	Size2i size = p_size * content_scale;
++
++#if defined(RD_ENABLED)
++	if (rendering_context) {
++		rendering_context->window_set_size(p_id, size.x, size.y);
++	}
++#endif
++
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		gl_manager->window_resize(p_id, size.width, size.height);
++	}
++#endif
++
++	Variant resize_rect = Rect2i(Point2i(), size);
++	_window_callback(window_resize_callbacks[p_id], resize_rect);
++}
++
++void DisplayServerEmbedded::set_content_scale(float p_scale) {
++	content_scale = p_scale;
++}
++
++void DisplayServerEmbedded::window_set_vsync_mode(DisplayServerEnums::VSyncMode p_vsync_mode, DisplayServerEnums::WindowID p_window) {
++	// Not supported
++}
++
++DisplayServerEnums::VSyncMode DisplayServerEmbedded::window_get_vsync_mode(DisplayServerEnums::WindowID p_window) const {
++	return DisplayServerEnums::VSYNC_ENABLED;
++}
++
++void DisplayServerEmbedded::swap_buffers() {
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		gl_manager->swap_buffers();
++	}
++#endif
++}
++
++uint64_t DisplayServerEmbedded::get_native_window_id(DisplayServerEnums::WindowID p_id) const {
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		return gl_manager->window_get_render_target(p_id);
++	}
++#endif
++	return 0;
++}
++
++bool DisplayServerEmbedded::is_rendering_flipped() const {
++	return false;
++}
++
++DisplayServerEnums::WindowID DisplayServerEmbedded::get_native_surface_window_id(Ref<RenderingNativeSurface> p_native_surface) const {
++	ERR_FAIL_COND_V(!surface_to_window_id.has(p_native_surface), DisplayServerEnums::INVALID_WINDOW_ID);
++	return surface_to_window_id[p_native_surface];
++}
++
++void DisplayServerEmbedded::gl_window_make_current(DisplayServerEnums::WindowID p_window_id) {
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		gl_manager->window_make_current(p_window_id);
++	}
++	current_window = p_window_id;
++#endif
++}
++
++void DisplayServerEmbedded::pre_draw_viewport(RID p_render_target) {
++#if defined(GLES3_ENABLED)
++	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
++	if (texture_storage == nullptr) {
++		return;
++	}
++#if defined(EGL_STATIC)
++	if (gl_manager) {
++		texture_storage->render_target_set_reattach_textures(p_render_target, true);
++	}
++#endif
++#endif
++}
++
++void DisplayServerEmbedded::post_draw_viewport(RID p_render_target) {
++#if defined(GLES3_ENABLED)
++	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
++	if (texture_storage == nullptr) {
++		return;
++	}
++#if defined(EGL_STATIC)
++	if (gl_manager) {
++		texture_storage->render_target_set_reattach_textures(p_render_target, false);
++	}
++#endif
++#endif
++}
++
++void DisplayServerEmbedded::release_rendering_thread() {
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		gl_manager->release_current();
++	}
++#endif
++}
+diff --git a/servers/display/display_server_embedded.h b/servers/display/display_server_embedded.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2b92a715a2add7f2a50c97592cfea2fd7b33f53
+--- /dev/null
++++ b/servers/display/display_server_embedded.h
+@@ -0,0 +1,233 @@
++/**************************************************************************/
++/*  display_server_embedded.h                                             */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#include "core/input/input.h"
++#include "servers/display/display_server.h"
++
++#if defined(RD_ENABLED)
++#include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
++#include "servers/rendering/rendering_device.h"
++#endif
++
++#if defined(GLES3_ENABLED)
++#include "drivers/gles3/rasterizer_gles3.h"
++#include "servers/rendering/gl_manager.h"
++#endif // GLES3_ENABLED
++
++class DisplayServerEmbedded : public DisplayServer {
++	GDCLASS(DisplayServerEmbedded, DisplayServer)
++
++	_THREAD_SAFE_CLASS_
++
++#if defined(RD_ENABLED)
++	RenderingContextDriver *rendering_context = nullptr;
++	RenderingDevice *rendering_device = nullptr;
++#endif
++#if defined(GLES3_ENABLED)
++	GLManager *gl_manager = nullptr;
++#endif
++	NativeMenu *native_menu = nullptr;
++
++	DisplayServerEnums::ScreenOrientation screen_orientation;
++
++	HashMap<DisplayServerEnums::WindowID, ObjectID> window_attached_instance_id;
++
++	HashMap<DisplayServerEnums::WindowID, Callable> window_event_callbacks;
++	HashMap<DisplayServerEnums::WindowID, Callable> window_resize_callbacks;
++	HashMap<DisplayServerEnums::WindowID, Callable> input_event_callbacks;
++	HashMap<DisplayServerEnums::WindowID, Callable> input_text_callbacks;
++
++	float content_scale = 1.0f;
++
++	DisplayServerEnums::WindowID window_id_counter = DisplayServerEnums::MAIN_WINDOW_ID;
++
++	DisplayServerEnums::MouseMode mouse_mode = DisplayServerEnums::MOUSE_MODE_VISIBLE;
++
++	void perform_event(const Ref<InputEvent> &p_event);
++
++	static Ref<RenderingNativeSurface> native_surface;
++	HashMap<DisplayServerEnums::WindowID, Ref<RenderingNativeSurface>> window_surfaces;
++	HashMap<Ref<RenderingNativeSurface>, DisplayServerEnums::WindowID> surface_to_window_id;
++	HashMap<DisplayServerEnums::WindowID, Size2i> window_sizes;
++
++#if defined(GLES3_ENABLED)
++	DisplayServerEnums::WindowID current_window = DisplayServerEnums::INVALID_WINDOW_ID;
++#endif
++
++	Point2i mouse_position;
++	BitField<MouseButtonMask> mouse_button_state;
++
++	static inline Callable screen_get_dpi_callback;
++	static inline Callable screen_get_size_callback;
++	static inline Callable screen_get_scale_callback;
++
++	DisplayServerEmbedded(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, Error &r_error);
++	~DisplayServerEmbedded();
++
++protected:
++	static void _bind_methods();
++
++public:
++	String rendering_driver;
++
++	static DisplayServerEmbedded *get_singleton();
++
++	static void set_native_surface(Ref<RenderingNativeSurface> p_native_handle);
++	static void set_screen_get_dpi_callback(Callable p_callback);
++	static void set_screen_get_size_callback(Callable p_callback);
++	static void set_screen_get_scale_callback(Callable p_callback);
++
++	static void register_embedded_driver();
++	static DisplayServer *create_func(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t p_parent_window, Error &r_error);
++	static Vector<String> get_rendering_drivers_func();
++
++	// MARK: - Events
++
++	virtual void process_events() override;
++
++	virtual void window_set_rect_changed_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual void window_set_window_event_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual void window_set_input_event_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual void window_set_input_text_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual void window_set_drop_files_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++
++	static void _dispatch_input_events(const Ref<InputEvent> &p_event);
++	void send_input_event(const Ref<InputEvent> &p_event, DisplayServerEnums::WindowID p_id = DisplayServerEnums::MAIN_WINDOW_ID) const;
++	void send_input_text(const String &p_text, DisplayServerEnums::WindowID p_id = DisplayServerEnums::MAIN_WINDOW_ID) const;
++	void send_window_event(DisplayServerEnums::WindowEvent p_event, DisplayServerEnums::WindowID p_id = DisplayServerEnums::MAIN_WINDOW_ID) const;
++	void _window_callback(const Callable &p_callable, const Variant &p_arg) const;
++
++	// MARK: - Input
++
++	// MARK: Mouse
++	virtual void mouse_set_mode(DisplayServerEnums::MouseMode p_mode) override;
++	virtual DisplayServerEnums::MouseMode mouse_get_mode() const override;
++
++	virtual Point2i mouse_get_position() const override;
++	virtual BitField<MouseButtonMask> mouse_get_button_state() const override;
++
++	virtual void mouse_button(int p_x, int p_y, MouseButton p_mouse_button_index, bool p_pressed, bool p_double_click, bool p_cancelled, DisplayServerEnums::WindowID p_window) override;
++	virtual void mouse_motion(int p_prev_x, int p_prev_y, int p_x, int p_y, DisplayServerEnums::WindowID p_window) override;
++
++	// MARK: Touches and Apple Pencil
++
++	virtual void touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_double_click, DisplayServerEnums::WindowID p_window) override;
++	virtual void touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt, DisplayServerEnums::WindowID p_window) override;
++	void touches_canceled(int p_idx, DisplayServerEnums::WindowID p_window);
++
++	// MARK: Keyboard
++
++	virtual void key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, BitField<KeyModifierMask> p_modifiers, bool p_pressed, KeyLocation p_location = KeyLocation::UNSPECIFIED, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++
++	// MARK: -
++
++	virtual bool has_feature(DisplayServerEnums::Feature p_feature) const override;
++	virtual String get_name() const override;
++
++	virtual int get_screen_count() const override;
++	virtual int get_primary_screen() const override;
++	virtual Point2i screen_get_position(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
++	virtual Size2i screen_get_size(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
++	virtual Rect2i screen_get_usable_rect(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
++	virtual int screen_get_dpi(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
++	virtual float screen_get_scale(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
++	virtual float screen_get_refresh_rate(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
++
++	virtual Vector<DisplayServerEnums::WindowID> get_window_list() const override;
++
++	virtual DisplayServerEnums::WindowID get_window_at_screen_position(const Point2i &p_position) const override;
++
++	virtual DisplayServerEnums::WindowID create_native_window(Ref<RenderingNativeSurface> p_native_window) override;
++	virtual bool is_native_window(DisplayServerEnums::WindowID p_id) override;
++	virtual void delete_native_window(DisplayServerEnums::WindowID p_id) override;
++
++	virtual int64_t window_get_native_handle(DisplayServerEnums::HandleType p_handle_type, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual void window_attach_instance_id(ObjectID p_instance, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual ObjectID window_get_attached_instance_id(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual void window_set_title(const String &p_title, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++
++	virtual int window_get_current_screen(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++	virtual void window_set_current_screen(int p_screen, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++
++	virtual Point2i window_get_position(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++	virtual Point2i window_get_position_with_decorations(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++	virtual void window_set_position(const Point2i &p_position, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++
++	virtual void window_set_transient(DisplayServerEnums::WindowID p_window, DisplayServerEnums::WindowID p_parent) override;
++
++	virtual void window_set_max_size(const Size2i p_size, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual Size2i window_get_max_size(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual void window_set_min_size(const Size2i p_size, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual Size2i window_get_min_size(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual void window_set_size(const Size2i p_size, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual Size2i window_get_size(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++	virtual Size2i window_get_size_with_decorations(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual void window_set_mode(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual DisplayServerEnums::WindowMode window_get_mode(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual bool window_is_maximize_allowed(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual void window_set_flag(DisplayServerEnums::WindowFlags p_flag, bool p_enabled, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual bool window_get_flag(DisplayServerEnums::WindowFlags p_flag, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual void window_request_attention(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual void window_move_to_foreground(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual bool window_is_focused(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual float screen_get_max_scale() const override;
++
++	virtual bool window_can_draw(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++
++	virtual bool can_any_window_draw() const override;
++
++	virtual void window_set_vsync_mode(DisplayServerEnums::VSyncMode p_vsync_mode, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual DisplayServerEnums::VSyncMode window_get_vsync_mode(DisplayServerEnums::WindowID p_vsync_mode) const override;
++
++	virtual bool is_touchscreen_available() const override;
++
++	void resize_window(Size2i size, DisplayServerEnums::WindowID p_id);
++	void set_content_scale(float p_scale);
++	virtual void swap_buffers() override;
++	virtual uint64_t get_native_window_id(DisplayServerEnums::WindowID p_id = DisplayServerEnums::MAIN_WINDOW_ID) const override;
++	virtual bool is_rendering_flipped() const override;
++	virtual DisplayServerEnums::WindowID get_native_surface_window_id(Ref<RenderingNativeSurface> p_native_surface) const;
++	virtual void gl_window_make_current(DisplayServerEnums::WindowID p_window_id) override;
++
++	virtual void pre_draw_viewport(RID p_render_target) override;
++	virtual void post_draw_viewport(RID p_render_target) override;
++	virtual void release_rendering_thread() override;
++};
+diff --git a/servers/display/display_server_enums.h b/servers/display/display_server_enums.h
+index 664f2df5646ad782ecf2b1869d62d2dbf89ae736..f64d8276fe2ecdf3b453aa8386887b943e9f2490 100644
+--- a/servers/display/display_server_enums.h
++++ b/servers/display/display_server_enums.h
+@@ -81,6 +81,7 @@ enum Feature {
+ 	FEATURE_HDR_OUTPUT,
+ 	FEATURE_PIP_MODE,
+ 	FEATURE_EMBEDDED,
++	FEATURE_NATIVE_WINDOWS,
+ };
+ 
+ /* RENDERING DEVICE */
+@@ -202,6 +203,7 @@ enum HandleType {
+ 	EGL_CONFIG,
+ 	GLX_VISUALID,
+ 	GLX_FBCONFIG,
++	OPENGL_FBO,
+ };
+ 
+ enum WindowMode {
+diff --git a/servers/register_server_types.cpp b/servers/register_server_types.cpp
+index df572f74168b8f4af53f94babf28e9131b41091d..8994e9cdeba4b42c28ff0a1a40f7a7e12e1b6c2b 100644
+--- a/servers/register_server_types.cpp
++++ b/servers/register_server_types.cpp
+@@ -59,6 +59,7 @@
+ #include "servers/debugger/servers_debugger.h"
+ #include "servers/display/accessibility_server.h"
+ #include "servers/display/display_server.h"
++#include "servers/display/display_server_embedded.h"
+ #include "servers/display/native_menu.h"
+ #include "servers/movie_writer/movie_writer.h"
+ #include "servers/movie_writer/movie_writer_pngwav.h"
+@@ -71,6 +72,7 @@
+ #include "servers/rendering/rendering_device.h"
+ #include "servers/rendering/rendering_device_binds.h"
+ #endif // RD_ENABLED
++#include "servers/rendering/rendering_native_surface.h"
+ #include "servers/rendering/rendering_server.h"
+ #include "servers/rendering/shader_include_db.h"
+ #include "servers/rendering/shader_types.h"
+@@ -153,6 +155,17 @@ static bool has_server_feature_callback(const String &p_feature) {
+ 
+ static MovieWriterPNGWAV *writer_pngwav = nullptr;
+ 
++void register_core_server_types() {
++	OS::get_singleton()->benchmark_begin_measure("Servers", "Register Core Extensions");
++	GDREGISTER_ABSTRACT_CLASS(RenderingNativeSurface);
++	GDREGISTER_ABSTRACT_CLASS(DisplayServer);
++	GDREGISTER_ABSTRACT_CLASS(DisplayServerEmbedded);
++	OS::get_singleton()->benchmark_end_measure("Servers", "Register Core Extensions");
++}
++
++void unregister_core_server_types() {
++}
++
+ void register_server_types() {
+ 	OS::get_singleton()->benchmark_begin_measure("Servers", "Register Extensions");
+ 
+@@ -171,7 +184,6 @@ void register_server_types() {
+ 	OS::get_singleton()->set_has_server_feature_callback(has_server_feature_callback);
+ 
+ 	GDREGISTER_ABSTRACT_CLASS(AccessibilityServer);
+-	GDREGISTER_ABSTRACT_CLASS(DisplayServer);
+ 	GDREGISTER_ABSTRACT_CLASS(RenderingServer);
+ 
+ 	GDREGISTER_CLASS(AudioServer);
+@@ -239,7 +251,6 @@ void register_server_types() {
+ 	GDREGISTER_CLASS(RenderSceneBuffersExtension);
+ 
+ 	GDREGISTER_CLASS(ShaderIncludeDB);
+-
+ #ifdef RD_ENABLED
+ 	GDREGISTER_ABSTRACT_CLASS(RenderingDevice);
+ 	GDREGISTER_CLASS(RDTextureFormat);
+diff --git a/servers/register_server_types.h b/servers/register_server_types.h
+index c78f9bf85a96a887cbf046eb38e968f4cabec6e8..59ffbfa72c97098a0bc556d9df10fa38b1210ae2 100644
+--- a/servers/register_server_types.h
++++ b/servers/register_server_types.h
+@@ -30,6 +30,9 @@
+ 
+ #pragma once
+ 
++void register_core_server_types();
++void unregister_core_server_types();
++
+ void register_server_types();
+ void unregister_server_types();
+ 
+diff --git a/servers/rendering/SCsub b/servers/rendering/SCsub
+index b7d8d266b12a3abf4bf8849c93e70be40c374abf..f87f8fedbd7646ec772168da6aa50c70ef33e104 100644
+--- a/servers/rendering/SCsub
++++ b/servers/rendering/SCsub
+@@ -14,6 +14,7 @@ env.add_source_files(env.servers_sources, "renderer_scene_render.cpp")
+ env.add_source_files(env.servers_sources, "renderer_viewport.cpp")
+ env.add_source_files(env.servers_sources, "rendering_context_driver.cpp")
+ env.add_source_files(env.servers_sources, "rendering_light_culler.cpp")
++env.add_source_files(env.servers_sources, "rendering_native_surface.cpp")
+ env.add_source_files(env.servers_sources, "rendering_method.cpp")
+ env.add_source_files(env.servers_sources, "rendering_server.cpp")
+ env.add_source_files(env.servers_sources, "rendering_server_default.cpp")
+diff --git a/servers/rendering/dummy/rasterizer_dummy.h b/servers/rendering/dummy/rasterizer_dummy.h
+index 397fc236497d2c622bb8be420456728b054514e1..0f8d195dc6b0f220584e0ad89dc4fa9a6cbd2f01 100644
+--- a/servers/rendering/dummy/rasterizer_dummy.h
++++ b/servers/rendering/dummy/rasterizer_dummy.h
+@@ -79,7 +79,7 @@ public:
+ 	RendererTextureStorage *get_texture_storage() override;
+ 	RendererUtilities *get_utilities() override;
+ 
+-	void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter = true) override {}
++	void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, DisplayServerEnums::WindowID p_screen, bool p_use_filter = true) override {}
+ 
+ 	void initialize() override {}
+ 	void begin_frame(double frame_step) override {
+diff --git a/servers/rendering/dummy/storage/texture_storage.h b/servers/rendering/dummy/storage/texture_storage.h
+index 0be05e0156dc3b4725f24db47ba99dee99a93c0f..0c03c40aa9bcab1f0d9b87c03da31fb183cc33e6 100644
+--- a/servers/rendering/dummy/storage/texture_storage.h
++++ b/servers/rendering/dummy/storage/texture_storage.h
+@@ -181,7 +181,7 @@ public:
+ 	virtual Size2i render_target_get_size(RID p_render_target) const override { return Size2i(); }
+ 	virtual void render_target_set_transparent(RID p_render_target, bool p_is_transparent) override {}
+ 	virtual bool render_target_get_transparent(RID p_render_target) const override { return false; }
+-	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) override {}
++	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen, DisplayServerEnums::WindowID p_direct_to_screen_id) override {}
+ 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const override { return false; }
+ 	virtual bool render_target_was_used(RID p_render_target) const override { return false; }
+ 	virtual void render_target_set_as_unused(RID p_render_target) override {}
+diff --git a/servers/rendering/renderer_compositor.h b/servers/rendering/renderer_compositor.h
+index 418cad2ed7e116b4b2b90e070d4bb7c6521fdfb6..f594651da8dea0798a3816b53257662b81c26394 100644
+--- a/servers/rendering/renderer_compositor.h
++++ b/servers/rendering/renderer_compositor.h
+@@ -74,7 +74,7 @@ public:
+ 	virtual RendererTextureStorage *get_texture_storage() = 0;
+ 	virtual RendererUtilities *get_utilities() = 0;
+ 
+-	virtual void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter = true) = 0;
++	virtual void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, DisplayServerEnums::WindowID p_screen, bool p_use_filter = true) = 0;
+ 
+ 	virtual void initialize() = 0;
+ 	virtual void begin_frame(double frame_step) = 0;
+diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
+index 63d325fc70ba38c6d20d8f17855b812a038d7c16..db20c9695dca0a897febc9f74142d0dc84e62dd2 100644
+--- a/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
++++ b/servers/rendering/renderer_rd/renderer_compositor_rd.cpp
+@@ -214,18 +214,18 @@ float RendererCompositorRD::_compute_reference_multiplier(RD::ColorSpace p_color
+ 	}
+ }
+ 
+-void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter) {
++void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, DisplayServerEnums::WindowID p_screen, bool p_use_filter) {
+ 	if (p_image.is_null() || p_image->is_empty()) {
+ 		return;
+ 	}
+ 
+-	Error err = RD::get_singleton()->screen_prepare_for_drawing(DisplayServerEnums::MAIN_WINDOW_ID);
++	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
+ 	if (err != OK) {
+ 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.
+ 		return;
+ 	}
+ 
+-	BlitPipelines blit_pipelines = _get_blit_pipelines_for_format(RD::get_singleton()->screen_get_framebuffer_format(DisplayServerEnums::MAIN_WINDOW_ID));
++	BlitPipelines blit_pipelines = _get_blit_pipelines_for_format(RD::get_singleton()->screen_get_framebuffer_format(p_screen));
+ 
+ 	RID texture = texture_storage->texture_allocate();
+ 	texture_storage->texture_2d_initialize(texture, p_image);
+@@ -249,16 +249,16 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
+ 		uset = RD::get_singleton()->uniform_set_create(uniforms, blit.shader.version_get_shader(blit.shader_version, BLIT_MODE_NORMAL), 0);
+ 	}
+ 
+-	Size2 window_size = DisplayServer::get_singleton()->window_get_size();
++	Size2 window_size = DisplayServer::get_singleton()->window_get_size(p_screen);
+ 
+ 	Rect2 screenrect = RenderingServerTypes::get_splash_stretched_screen_rect(p_image->get_size(), window_size, p_stretch_mode);
+ 	screenrect.position /= window_size;
+ 	screenrect.size /= window_size;
+ 
+-	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(DisplayServerEnums::MAIN_WINDOW_ID);
+-	const float reference_luminance = RD::get_singleton()->get_context_driver()->window_get_hdr_output_reference_luminance(DisplayServerEnums::MAIN_WINDOW_ID);
+-	const float linear_luminance_scale = RD::get_singleton()->get_context_driver()->window_get_hdr_output_linear_luminance_scale(DisplayServerEnums::MAIN_WINDOW_ID);
+-	const float output_max_value = RD::get_singleton()->get_context_driver()->window_get_output_max_linear_value(DisplayServerEnums::MAIN_WINDOW_ID);
++	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(p_screen);
++	const float reference_luminance = RD::get_singleton()->get_context_driver()->window_get_hdr_output_reference_luminance(p_screen);
++	const float linear_luminance_scale = RD::get_singleton()->get_context_driver()->window_get_hdr_output_linear_luminance_scale(p_screen);
++	const float output_max_value = RD::get_singleton()->get_context_driver()->window_get_output_max_linear_value(p_screen);
+ 	const float reference_multiplier = _compute_reference_multiplier(color_space, reference_luminance, linear_luminance_scale);
+ 
+ 	Color clear_color = p_color;
+@@ -271,13 +271,13 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
+ 		clear_color.b *= reference_multiplier;
+ 	}
+ 
+-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin_for_screen(DisplayServerEnums::MAIN_WINDOW_ID, clear_color);
++	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin_for_screen(p_screen, clear_color);
+ 
+ 	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[BLIT_MODE_NORMAL_ALPHA]);
+ 	RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
+ 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uset, 0);
+ 
+-	const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(DisplayServerEnums::MAIN_WINDOW_ID);
++	const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(p_screen);
+ 	float screen_rotation = Math::deg_to_rad((float)screen_rotation_degrees);
+ 	blit.push_constant.rotation_cos = Math::cos(screen_rotation);
+ 	blit.push_constant.rotation_sin = Math::sin(screen_rotation);
+diff --git a/servers/rendering/renderer_rd/renderer_compositor_rd.h b/servers/rendering/renderer_rd/renderer_compositor_rd.h
+index 506190968abf8eee025d3dede107b9aecc8cbc97..d2f337a26eddda9340265761cdf92e59e957ee2d 100644
+--- a/servers/rendering/renderer_rd/renderer_compositor_rd.h
++++ b/servers/rendering/renderer_rd/renderer_compositor_rd.h
+@@ -132,7 +132,7 @@ public:
+ 	virtual RendererCanvasRender *get_canvas() override { return canvas; }
+ 	virtual RendererSceneRender *get_scene() override { return scene; }
+ 
+-	virtual void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter) override;
++	virtual void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, DisplayServerEnums::WindowID p_screen, bool p_use_filter) override;
+ 
+ 	virtual void initialize() override;
+ 	virtual void begin_frame(double frame_step) override;
+diff --git a/servers/rendering/renderer_rd/storage_rd/texture_storage.cpp b/servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
+index a5157cbe50aadbb2d6c21d586346056a20323619..0aceb42087a5a36a4e9b0b93a98df5190eb7da2f 100644
+--- a/servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
++++ b/servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
+@@ -4811,7 +4811,7 @@ bool TextureStorage::render_target_get_transparent(RID p_render_target) const {
+ 	return rt->is_transparent;
+ }
+ 
+-void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, bool p_value) {
++void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, bool p_value, DisplayServerEnums::WindowID p_direct_to_screen_id) {
+ }
+ 
+ bool TextureStorage::render_target_get_direct_to_screen(RID p_render_target) const {
+diff --git a/servers/rendering/renderer_rd/storage_rd/texture_storage.h b/servers/rendering/renderer_rd/storage_rd/texture_storage.h
+index 0e34563a21919d23aa7caf09a0b3f1952f3ba4a3..4b3179f6e998f332bc4884f35ca86474240e35e5 100644
+--- a/servers/rendering/renderer_rd/storage_rd/texture_storage.h
++++ b/servers/rendering/renderer_rd/storage_rd/texture_storage.h
+@@ -864,7 +864,7 @@ public:
+ 	virtual Size2i render_target_get_size(RID p_render_target) const override;
+ 	virtual void render_target_set_transparent(RID p_render_target, bool p_is_transparent) override;
+ 	virtual bool render_target_get_transparent(RID p_render_target) const override;
+-	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) override;
++	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen, DisplayServerEnums::WindowID p_direct_to_screen_id) override;
+ 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const override;
+ 	virtual bool render_target_was_used(RID p_render_target) const override;
+ 	virtual void render_target_set_as_unused(RID p_render_target) override;
+diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
+index 088edc830d25336447d5c66b6cda73d1e425a0bf..420f79a2b1d3f3d3bb483bd3f871af7730ae7af8 100644
+--- a/servers/rendering/renderer_viewport.cpp
++++ b/servers/rendering/renderer_viewport.cpp
+@@ -345,7 +345,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
+ 		timestamp_vp_map[rt_id] = p_viewport->self;
+ 	}
+ 
+-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
++	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && p_viewport->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID) {
+ 		// This is currently needed for GLES to keep the current window being rendered to up to date
+ 		DisplayServer::get_singleton()->gl_window_make_current(p_viewport->viewport_to_screen);
+ 	}
+@@ -885,6 +885,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
+ 		RENDER_TIMESTAMP("> Render Viewport " + itos(i));
+ 
+ 		RSG::texture_storage->render_target_set_as_unused(vp->render_target);
++		DisplayServer::get_singleton()->pre_draw_viewport(vp->render_target);
+ #ifndef XR_DISABLED
+ 		if (vp->use_xr && xr_interface.is_valid()) {
+ 			// Inform XR interface we're about to render its viewport,
+@@ -979,6 +980,8 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
+ 			}
+ 		}
+ 
++		DisplayServer::get_singleton()->post_draw_viewport(vp->render_target);
++
+ 		if (vp->update_mode == RSE::VIEWPORT_UPDATE_ONCE) {
+ 			vp->update_mode = RSE::VIEWPORT_UPDATE_DISABLED;
+ 		}
+@@ -1221,7 +1224,7 @@ void RendererViewport::viewport_set_render_direct_to_screen(RID p_viewport, bool
+ 		RSG::texture_storage->render_target_set_size(viewport->render_target, viewport->size.x, viewport->size.y, viewport->view_count);
+ 	}
+ 
+-	RSG::texture_storage->render_target_set_direct_to_screen(viewport->render_target, p_enable);
++	RSG::texture_storage->render_target_set_direct_to_screen(viewport->render_target, p_enable, viewport->viewport_to_screen);
+ 	viewport->viewport_render_direct_to_screen = p_enable;
+ 
+ 	// if attached to screen already, setup screen size and position, this needs to happen after setting flag to avoid an unnecessary buffer allocation
+diff --git a/servers/rendering/rendering_context_driver.cpp b/servers/rendering/rendering_context_driver.cpp
+index b88b9f5e67be9409c330ccadfa6dd4c718e9b110..259ebfe46456a7a898bbeede484bd6efc9d9f407 100644
+--- a/servers/rendering/rendering_context_driver.cpp
++++ b/servers/rendering/rendering_context_driver.cpp
+@@ -42,10 +42,43 @@ RenderingContextDriver::SurfaceID RenderingContextDriver::surface_get_from_windo
+ 	}
+ }
+ 
++DisplayServerEnums::WindowID RenderingContextDriver::window_get_from_surface(SurfaceID p_surface) const {
++	HashMap<SurfaceID, DisplayServerEnums::WindowID>::ConstIterator it = surface_window_map.find(p_surface);
++	if (it != surface_window_map.end()) {
++		return it->value;
++	} else {
++		return DisplayServerEnums::INVALID_WINDOW_ID;
++	}
++}
++
++RenderingContextDriver::SurfaceID RenderingContextDriver::surface_create(const void *p_platform_data) {
++	ERR_FAIL_NULL_V(p_platform_data, SurfaceID());
++	ERR_FAIL_V_MSG(SurfaceID(), "Legacy platform surface creation is not implemented by this rendering context driver.");
++}
++
++RenderingContextDriver::SurfaceID RenderingContextDriver::surface_create(Ref<RenderingNativeSurface> p_native_surface) {
++	ERR_FAIL_COND_V(p_native_surface.is_null(), SurfaceID());
++	return surface_create(p_native_surface->get_native_id());
++}
++
+ Error RenderingContextDriver::window_create(DisplayServerEnums::WindowID p_window, const void *p_platform_data) {
+ 	SurfaceID surface = surface_create(p_platform_data);
+ 	if (surface != 0) {
+ 		window_surface_map[p_window] = surface;
++		surface_window_map[surface] = p_window;
++
++		return OK;
++	} else {
++		return ERR_CANT_CREATE;
++	}
++}
++
++Error RenderingContextDriver::window_create(DisplayServerEnums::WindowID p_window, Ref<RenderingNativeSurface> p_native_surface) {
++	SurfaceID surface = surface_create(p_native_surface);
++	if (surface != 0) {
++		window_surface_map[p_window] = surface;
++		surface_window_map[surface] = p_window;
++
+ 		return OK;
+ 	} else {
+ 		return ERR_CANT_CREATE;
+@@ -59,6 +92,14 @@ void RenderingContextDriver::window_set_size(DisplayServerEnums::WindowID p_wind
+ 	}
+ }
+ 
++void RenderingContextDriver::window_get_size(DisplayServerEnums::WindowID p_window, uint32_t &r_width, uint32_t &r_height) {
++	SurfaceID surface = surface_get_from_window(p_window);
++	if (surface) {
++		r_width = surface_get_width(surface);
++		r_height = surface_get_height(surface);
++	}
++}
++
+ void RenderingContextDriver::window_set_vsync_mode(DisplayServerEnums::WindowID p_window, DisplayServerEnums::VSyncMode p_vsync_mode) {
+ 	SurfaceID surface = surface_get_from_window(p_window);
+ 	if (surface) {
+@@ -156,6 +197,7 @@ void RenderingContextDriver::window_destroy(DisplayServerEnums::WindowID p_windo
+ 	}
+ 
+ 	window_surface_map.erase(p_window);
++	surface_window_map.erase(surface);
+ }
+ 
+ String RenderingContextDriver::get_driver_and_device_memory_report() const {
+diff --git a/servers/rendering/rendering_context_driver.h b/servers/rendering/rendering_context_driver.h
+index bf0154bdcb58c908ee5c0c97d814360cea9aa94e..905c7295facf5a19c6848a7a23923667492ba4ee 100644
+--- a/servers/rendering/rendering_context_driver.h
++++ b/servers/rendering/rendering_context_driver.h
+@@ -30,9 +30,11 @@
+ 
+ #pragma once
+ 
++#include "core/object/object.h"
+ #include "core/string/ustring.h"
+ #include "core/templates/hash_map.h"
+ #include "servers/display/display_server_enums.h"
++#include "servers/rendering/rendering_native_surface.h"
+ 
+ #include <cstdint>
+ 
+@@ -44,11 +46,15 @@ public:
+ 
+ private:
+ 	HashMap<DisplayServerEnums::WindowID, SurfaceID> window_surface_map;
++	HashMap<SurfaceID, DisplayServerEnums::WindowID> surface_window_map;
+ 
+ public:
+ 	SurfaceID surface_get_from_window(DisplayServerEnums::WindowID p_window) const;
++	DisplayServerEnums::WindowID window_get_from_surface(SurfaceID p_surface) const;
+ 	Error window_create(DisplayServerEnums::WindowID p_window, const void *p_platform_data);
++	Error window_create(DisplayServerEnums::WindowID p_window, Ref<RenderingNativeSurface> p_native_surface);
+ 	void window_set_size(DisplayServerEnums::WindowID p_window, uint32_t p_width, uint32_t p_height);
++	void window_get_size(DisplayServerEnums::WindowID p_window, uint32_t &r_width, uint32_t &r_height);
+ 	void window_set_vsync_mode(DisplayServerEnums::WindowID p_window, DisplayServerEnums::VSyncMode p_vsync_mode);
+ 	DisplayServerEnums::VSyncMode window_get_vsync_mode(DisplayServerEnums::WindowID p_window) const;
+ 	void window_set_hdr_output_enabled(DisplayServerEnums::WindowID p_window, bool p_enabled);
+@@ -101,7 +107,8 @@ public:
+ 	virtual bool device_supports_present(uint32_t p_device_index, SurfaceID p_surface) const = 0;
+ 	virtual RenderingDeviceDriver *driver_create() = 0;
+ 	virtual void driver_free(RenderingDeviceDriver *p_driver) = 0;
+-	virtual SurfaceID surface_create(const void *p_platform_data) = 0;
++	virtual SurfaceID surface_create(const void *p_platform_data);
++	virtual SurfaceID surface_create(Ref<RenderingNativeSurface> p_native_surface);
+ 	virtual void surface_set_size(SurfaceID p_surface, uint32_t p_width, uint32_t p_height) = 0;
+ 	virtual void surface_set_vsync_mode(SurfaceID p_surface, DisplayServerEnums::VSyncMode p_vsync_mode) = 0;
+ 	virtual DisplayServerEnums::VSyncMode surface_get_vsync_mode(SurfaceID p_surface) const = 0;
+diff --git a/servers/rendering/rendering_native_surface.cpp b/servers/rendering/rendering_native_surface.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fd8ceef6e179698f422c676121847f933a5e617
+--- /dev/null
++++ b/servers/rendering/rendering_native_surface.cpp
+@@ -0,0 +1,40 @@
++/**************************************************************************/
++/*  rendering_native_surface.cpp                                          */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "rendering_native_surface.h"
++
++void RenderingNativeSurface::_bind_methods() {
++}
++
++RenderingNativeSurface::RenderingNativeSurface() {
++}
++
++RenderingNativeSurface::~RenderingNativeSurface() {
++}
+diff --git a/servers/rendering/rendering_native_surface.h b/servers/rendering/rendering_native_surface.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a871a31c32e5c418992908a5d6c8879b2d656b51
+--- /dev/null
++++ b/servers/rendering/rendering_native_surface.h
+@@ -0,0 +1,53 @@
++/**************************************************************************/
++/*  rendering_native_surface.h                                            */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#include "core/object/class_db.h"
++#include "core/object/ref_counted.h"
++
++class RenderingContextDriver;
++class GLManager;
++
++class RenderingNativeSurface : public RefCounted {
++	GDCLASS(RenderingNativeSurface, RefCounted);
++
++	static void _bind_methods();
++
++public:
++	RenderingNativeSurface();
++	~RenderingNativeSurface();
++
++	virtual RenderingContextDriver *create_rendering_context(const String &p_driver_name) = 0;
++
++	virtual GLManager *create_gl_manager(const String &p_driver_name) { return nullptr; }
++
++	virtual void *get_native_id() const = 0;
++};
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+index 9883103dfdb91a976acadb3ffbe04eb85d592e40..cc86862005cf239be93de0be6872d8096065359b 100644
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -3537,9 +3537,9 @@ void RenderingServer::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("get_test_texture"), &RenderingServer::get_test_texture);
+ 	ClassDB::bind_method(D_METHOD("get_white_texture"), &RenderingServer::get_white_texture);
+ 
+-	ClassDB::bind_method(D_METHOD("set_boot_image_with_stretch", "image", "color", "stretch_mode", "use_filter"), &RenderingServer::set_boot_image_with_stretch, DEFVAL(true));
++	ClassDB::bind_method(D_METHOD("set_boot_image_with_stretch", "image", "color", "stretch_mode", "screen", "use_filter"), &RenderingServer::set_boot_image_with_stretch, DEFVAL(true));
+ #ifndef DISABLE_DEPRECATED
+-	ClassDB::bind_method(D_METHOD("set_boot_image", "image", "color", "scale", "use_filter"), &RenderingServer::set_boot_image, DEFVAL(true));
++	ClassDB::bind_method(D_METHOD("set_boot_image", "image", "color", "scale", "screen", "use_filter"), &RenderingServer::set_boot_image, DEFVAL(true));
+ #endif
+ 	ClassDB::bind_method(D_METHOD("get_default_clear_color"), &RenderingServer::get_default_clear_color);
+ 	ClassDB::bind_method(D_METHOD("set_default_clear_color", "color"), &RenderingServer::set_default_clear_color);
+@@ -3631,9 +3631,9 @@ void RenderingServer::mesh_add_surface_from_planes(RID p_mesh, const Vector<Plan
+ }
+ 
+ #ifndef DISABLE_DEPRECATED
+-void RenderingServer::set_boot_image(const Ref<Image> &p_image, const Color &p_color, bool p_scale, bool p_use_filter) {
++void RenderingServer::set_boot_image(const Ref<Image> &p_image, const Color &p_color, bool p_scale, DisplayServerEnums::WindowID p_screen, bool p_use_filter) {
+ 	RSE::SplashStretchMode stretch_mode = p_scale ? RSE::SPLASH_STRETCH_MODE_KEEP : RSE::SPLASH_STRETCH_MODE_DISABLED;
+-	set_boot_image_with_stretch(p_image, p_color, stretch_mode, p_use_filter);
++	set_boot_image_with_stretch(p_image, p_color, stretch_mode, p_screen, p_use_filter);
+ }
+ #endif
+ 
+diff --git a/servers/rendering/rendering_server.h b/servers/rendering/rendering_server.h
+index d2491d2ceaf8da8f86bb52dfd6046b11b48197b7..e95874f41a26ca78b89705c76f48e297ea886592 100644
+--- a/servers/rendering/rendering_server.h
++++ b/servers/rendering/rendering_server.h
+@@ -1016,9 +1016,9 @@ public:
+ 
+ 	/* BACKGROUND */
+ 
+-	virtual void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter = true) = 0;
++	virtual void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID, bool p_use_filter = true) = 0;
+ #ifndef DISABLE_DEPRECATED
+-	void set_boot_image(const Ref<Image> &p_image, const Color &p_color, bool p_scale, bool p_use_filter = true); // Superseded, but left to preserve compat.
++	void set_boot_image(const Ref<Image> &p_image, const Color &p_color, bool p_scale, DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID, bool p_use_filter = true); // Superseded, but left to preserve compat.
+ #endif
+ 
+ 	virtual Color get_default_clear_color() = 0;
+diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
+index 5f3e947b02c6b58bc7b6bb131c27065a14da1791..82fe8de438f6aef204f2ea7e131c8d2389458dd8 100644
+--- a/servers/rendering/rendering_server_default.h
++++ b/servers/rendering/rendering_server_default.h
+@@ -1163,7 +1163,7 @@ public:
+ #define ServerName RendererCompositor
+ #define server_name RSG::rasterizer
+ 
+-	FUNC4S(set_boot_image_with_stretch, const Ref<Image> &, const Color &, RSE::SplashStretchMode, bool)
++	FUNC5S(set_boot_image_with_stretch, const Ref<Image> &, const Color &, RSE::SplashStretchMode, DisplayServerEnums::WindowID, bool)
+ 
+ 	/* STATUS INFORMATION */
+ 
+diff --git a/servers/rendering/storage/texture_storage.h b/servers/rendering/storage/texture_storage.h
+index 5a0d7bc69e5fcdc6ca9a485ac85530a146f231a1..5cd18e28e03d0b97c885c9dda9e2de7a78e15503 100644
+--- a/servers/rendering/storage/texture_storage.h
++++ b/servers/rendering/storage/texture_storage.h
+@@ -30,6 +30,7 @@
+ 
+ #pragma once
+ 
++#include "servers/display/display_server_enums.h"
+ #include "servers/rendering/rendering_server_enums.h"
+ #include "servers/rendering/rendering_server_types.h"
+ 
+@@ -159,7 +160,7 @@ public:
+ 	virtual Size2i render_target_get_size(RID p_render_target) const = 0;
+ 	virtual void render_target_set_transparent(RID p_render_target, bool p_is_transparent) = 0;
+ 	virtual bool render_target_get_transparent(RID p_render_target) const = 0;
+-	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) = 0;
++	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen, DisplayServerEnums::WindowID p_direct_to_screen_id) = 0;
+ 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const = 0;
+ 	virtual bool render_target_was_used(RID p_render_target) const = 0;
+ 	virtual void render_target_set_as_unused(RID p_render_target) = 0;

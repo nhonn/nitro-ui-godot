@@ -1,0 +1,1581 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Tue, 15 Sep 2026 14:59:58 +0200
+Subject: [PATCH 15/32] LibGodot: Add Android native-surface embedding
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ drivers/egl/egl_manager.cpp                   |   6 +-
+ drivers/gl_context/SCsub                      |   2 +-
+ drivers/gles3/rasterizer_gles3.cpp            |   5 +
+ .../rendering_context_driver_vulkan.cpp       |   2 +-
+ .../openxr_fb_update_swapchain_extension.cpp  |   6 +-
+ modules/openxr/openxr_platform_inc.h          |   5 +
+ platform/android/SCsub                        |  49 ++++-
+ platform/android/api/api.cpp                  |  50 +++++
+ platform/android/detect.py                    |  17 +-
+ platform/android/display_server_android.cpp   |  75 ++++---
+ platform/android/display_server_android.h     |   1 +
+ platform/android/java/app/config.gradle       |   6 +
+ platform/android/java/lib/build.gradle        |   5 +
+ .../java/scripts/publish-module.gradle        |  74 ++++++-
+ .../android/java/scripts/publish-root.gradle  |  85 +++++---
+ platform/android/jni_utils.cpp                |   5 +-
+ platform/android/libgodot_android.cpp         |  98 +++++++++
+ platform/android/libgodot_android.h           |  76 +++++++
+ platform/android/os_android.cpp               |  52 ++++-
+ platform/android/os_android.h                 |   5 +
+ platform/android/platform_gl.h                |  10 +
+ ...endering_context_driver_vulkan_android.cpp |  18 +-
+ .../rendering_context_driver_vulkan_android.h |   8 +-
+ .../rendering_native_surface_android.cpp      | 205 ++++++++++++++++++
+ .../rendering_native_surface_android.h        |  75 +++++++
+ scene/main/window.cpp                         |   6 +-
+ servers/display/display_server_embedded.cpp   |   2 +-
+ 27 files changed, 843 insertions(+), 105 deletions(-)
+ create mode 100644 platform/android/libgodot_android.cpp
+ create mode 100644 platform/android/libgodot_android.h
+ create mode 100644 platform/android/rendering_native_surface_android.cpp
+ create mode 100644 platform/android/rendering_native_surface_android.h
+
+diff --git a/drivers/egl/egl_manager.cpp b/drivers/egl/egl_manager.cpp
+index b241d53552ef6a6465b48e5703d09a3fc8e35504..18de771dedfb07f82bfc625fbfe102a331b45aad 100644
+--- a/drivers/egl/egl_manager.cpp
++++ b/drivers/egl/egl_manager.cpp
+@@ -564,8 +564,12 @@ EGLManager::~EGLManager() {
+ 		eglDestroyContext(displays[i].egl_display, displays[i].egl_context);
+ 		eglTerminate(displays[i].egl_display);
+ 	}
+-	displays.reset();
++#if defined(ANDROID_ENABLED) && defined(GLAD_ENABLED) && !defined(EGL_STATIC)
++	gladLoaderUnloadEGL();
++#endif
+ 
++	windows.reset();
++	displays.reset();
+ 	current_window = nullptr;
+ }
+ 
+diff --git a/drivers/gl_context/SCsub b/drivers/gl_context/SCsub
+index 6a3ac9596a23cc56cf724a6274b7bbee514ae40f..6b81ede0629f4755e8c69ac9d673c6ec8111e923 100644
+--- a/drivers/gl_context/SCsub
++++ b/drivers/gl_context/SCsub
+@@ -3,7 +3,7 @@ from misc.utility.scons_hints import *
+ 
+ Import("env")
+ 
+-if env["platform"] in ["macos", "windows", "linuxbsd"]:
++if env["platform"] in ["macos", "windows", "linuxbsd", "android"] or env["angle_libs"] != "":
+     # Thirdparty source files
+     thirdparty_dir = "#thirdparty/glad/"
+     thirdparty_sources = ["gl.c"]
+diff --git a/drivers/gles3/rasterizer_gles3.cpp b/drivers/gles3/rasterizer_gles3.cpp
+index 72ee156c8a32f4f6350e55ba393214164b344718..56bd6b7f462869c6fbaa2c9d8e2bf13003124799 100644
+--- a/drivers/gles3/rasterizer_gles3.cpp
++++ b/drivers/gles3/rasterizer_gles3.cpp
+@@ -251,6 +251,11 @@ RasterizerGLES3::RasterizerGLES3() {
+ 	bool has_egl = true;
+ #else
+ 	bool has_egl = (eglGetProcAddress != nullptr);
++#ifdef ANDROID_ENABLED
++	if (!has_egl) {
++		CRASH_NOW_MSG("EGL is required on Android");
++	}
++#endif
+ #endif
+ 
+ 	if (RasterizerUtilGLES3::is_gles_over_gl()) {
+diff --git a/drivers/vulkan/rendering_context_driver_vulkan.cpp b/drivers/vulkan/rendering_context_driver_vulkan.cpp
+index ce57f970f553a078b12161a39722f219b16d31a3..9746e0c1681fcf6e54634eebbcd996c108f93109 100644
+--- a/drivers/vulkan/rendering_context_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_context_driver_vulkan.cpp
+@@ -961,7 +961,7 @@ void RenderingContextDriverVulkan::driver_free(RenderingDeviceDriver *p_driver)
+ 
+ RenderingContextDriver::SurfaceID RenderingContextDriverVulkan::surface_create(Ref<RenderingNativeSurface> p_native_surface) {
+ 	Ref<RenderingNativeSurfaceVulkan> vulkan_native_surface = Object::cast_to<RenderingNativeSurfaceVulkan>(*p_native_surface);
+-	ERR_FAIL_COND_V(vulkan_native_surface.is_null(), SurfaceID());
++	ERR_FAIL_COND_V(vulkan_native_surface == nullptr, SurfaceID());
+ 
+ 	Surface *surface = memnew(Surface);
+ 	surface->vk_surface = vulkan_native_surface->get_vulkan_surface();
+diff --git a/modules/openxr/extensions/openxr_fb_update_swapchain_extension.cpp b/modules/openxr/extensions/openxr_fb_update_swapchain_extension.cpp
+index 36c7d6bdeadc2fcf19113954ffb2879835ea40fe..20370af1a65a8c8d1ddc333eb00dfc09fb7fc5f2 100644
+--- a/modules/openxr/extensions/openxr_fb_update_swapchain_extension.cpp
++++ b/modules/openxr/extensions/openxr_fb_update_swapchain_extension.cpp
+@@ -228,7 +228,7 @@ uint32_t OpenXRFBUpdateSwapchainExtension::filter_to_gl(OpenXRCompositionLayerEx
+ 					return GL_CUBIC_MIPMAP_LINEAR_IMG;
+ 			}
+ 	}
+-#endif
++#endif // XR_USE_GRAPHICS_API_OPENGL_ES
+ 	return 0;
+ }
+ 
+@@ -246,7 +246,7 @@ uint32_t OpenXRFBUpdateSwapchainExtension::wrap_to_gl(OpenXRCompositionLayerExte
+ 		case OpenXRCompositionLayerExtension::Wrap::WRAP_MIRROR_CLAMP_TO_EDGE:
+ 			return GL_CLAMP_TO_EDGE;
+ 	}
+-#endif
++#endif // XR_USE_GRAPHICS_API_OPENGL_ES
+ 	return 0;
+ }
+ 
+@@ -266,7 +266,7 @@ uint32_t OpenXRFBUpdateSwapchainExtension::swizzle_to_gl(OpenXRCompositionLayerE
+ 		case OpenXRCompositionLayerExtension::Swizzle::SWIZZLE_ONE:
+ 			return GL_ONE;
+ 	}
+-#endif
++#endif // XR_USE_GRAPHICS_API_OPENGL_ES
+ 	return 0;
+ }
+ 
+diff --git a/modules/openxr/openxr_platform_inc.h b/modules/openxr/openxr_platform_inc.h
+index 112b8f053793749dfbda2b40e208a30795ddc0f9..aa093afe307a4a9f0649bbedb3b638f10996cb02 100644
+--- a/modules/openxr/openxr_platform_inc.h
++++ b/modules/openxr/openxr_platform_inc.h
+@@ -48,10 +48,15 @@
+ #if defined(GLES3_ENABLED) && !defined(MACOS_ENABLED)
+ #ifdef ANDROID_ENABLED
+ #define XR_USE_GRAPHICS_API_OPENGL_ES
++#ifdef GLAD_ENABLED
++#include <thirdparty/glad/glad/egl.h>
++#include <thirdparty/glad/glad/gl.h>
++#else
+ #include <EGL/egl.h>
+ #include <EGL/eglext.h>
+ #include <GLES3/gl3.h>
+ #include <GLES3/gl3ext.h>
++#endif // GLAD_ENABLED
+ #else
+ #define XR_USE_GRAPHICS_API_OPENGL
+ #endif // ANDROID_ENABLED
+diff --git a/platform/android/SCsub b/platform/android/SCsub
+index 68521fa56b62653d5103056a9d63c297e1acf588..cceee5318bdb3659fe601c41dcbbefe4dc892434 100644
+--- a/platform/android/SCsub
++++ b/platform/android/SCsub
+@@ -30,12 +30,16 @@ android_files = [
+     "display_server_android.cpp",
+     "plugin/godot_plugin_jni.cpp",
+     "rendering_context_driver_vulkan_android.cpp",
++    "rendering_native_surface_android.cpp",
+     "variant/callable_jni.cpp",
+     "dialog_utils_jni.cpp",
+     "editor/game_menu_utils_jni.cpp",
+     "editor/editor_utils_jni.cpp",
+ ]
+ 
++if env["library_type"] != "executable":
++    android_files += ["libgodot_android.cpp"]
++
+ env_android = env.Clone()
+ 
+ android_objects = []
+@@ -47,8 +51,11 @@ env_thirdparty.disable_warnings()
+ thirdparty_obj = env_thirdparty.SharedObject("#thirdparty/misc/ifaddrs-android.cc")
+ android_objects.append(thirdparty_obj)
+ 
+-# FIXME: Hardcoded to bin to ensure the directory exists if not redirecting build objects.
+-lib = env_android.add_shared_library("#bin/libgodot", android_objects, redirect_build_objects=False)
++if env["library_type"] != "static_library":
++    # FIXME: Hardcoded to bin to ensure the directory exists if not redirecting build objects.
++    lib = env_android.add_shared_library("#bin/libgodot", android_objects, redirect_build_objects=False)
++else:
++    lib = env_android.add_library("#bin/libgodot_platform_android", android_objects)
+ 
+ # Needed to force rebuilding the platform files when the thirdparty code is updated.
+ env.Depends(lib, thirdparty_obj)
+@@ -81,8 +88,10 @@ elif sys.platform.startswith("win"):
+     else:
+         host_subpath = "windows"
+ 
+-if lib_arch_dir != "" and host_subpath != "":
+-    if env.debug_features:
++if env["library_type"] != "static_library" and lib_arch_dir != "" and host_subpath != "":
++    if env.dev_build:
++        lib_type_dir = "dev"
++    elif env.debug_features:
+         if env.editor_build and env["store_release"]:
+             lib_type_dir = "release"
+         else:
+@@ -116,3 +125,35 @@ if lib_arch_dir != "" and host_subpath != "":
+                 "generate_android_binaries", lib, env.Run(platform_android_builders.generate_android_binaries)
+             )
+         )
++
++
++elif env["library_type"] == "static_library":
++
++    def combine_libs(target=None, source=None, env=None):
++        lib_path = target[0].srcnode().abspath
++        import os
++        from tempfile import mkstemp
++
++        (fd, tmp_path) = mkstemp()
++        with os.fdopen(fd, "w") as f:
++            f.write("CREATE " + lib_path + "\n")
++            for lib in source:
++                f.write("ADDLIB " + lib.srcnode().abspath + "\n")
++            f.write("SAVE" + "\n")
++
++        try:
++            os.remove(lib_path)
++        except OSError:
++            pass
++        except FileNotFoundError:
++            pass
++
++        env.Execute(env["AR"] + " -M < " + tmp_path)
++
++        env.Execute(env["RANLIB"] + " " + lib_path)
++
++        os.remove(tmp_path)
++
++    combine_command = env_android.Command(
++        "#bin/libgodot" + env_android["LIBSUFFIX"], [lib] + env_android["LIBS"], combine_libs
++    )
+diff --git a/platform/android/api/api.cpp b/platform/android/api/api.cpp
+index 04efa7c40e14b2f164698cedda4a79c7c4dcbc43..09b88e06a24e23d782d1de95370efc4548e33fd4 100644
+--- a/platform/android/api/api.cpp
++++ b/platform/android/api/api.cpp
+@@ -36,10 +36,60 @@
+ #include "core/config/engine.h"
+ #include "core/object/class_db.h"
+ 
++#include "platform/android/rendering_native_surface_android.h"
++
+ #if !defined(ANDROID_ENABLED)
+ static JavaClassWrapper *java_class_wrapper = nullptr;
+ #endif
+ 
++#if !defined(ANDROID_ENABLED)
++// Dummy RenderingNativeSurfaceAndroid implementation
++
++void RenderingNativeSurfaceAndroid::_bind_methods() {
++	ClassDB::bind_static_method("RenderingNativeSurfaceAndroid", D_METHOD("create", "window", "width", "height"), &RenderingNativeSurfaceAndroid::create_api);
++	ClassDB::bind_method(D_METHOD("get_window"), &RenderingNativeSurfaceAndroid::get_window_api);
++	ClassDB::bind_method(D_METHOD("get_width"), &RenderingNativeSurfaceAndroid::get_width);
++	ClassDB::bind_method(D_METHOD("get_height"), &RenderingNativeSurfaceAndroid::get_height);
++}
++
++Ref<RenderingNativeSurfaceAndroid> RenderingNativeSurfaceAndroid::create_api(uint64_t p_window, uint32_t p_width, uint32_t p_height) {
++	return RenderingNativeSurfaceAndroid::create((ANativeWindow *)p_window, p_width, p_height);
++}
++
++Ref<RenderingNativeSurfaceAndroid> RenderingNativeSurfaceAndroid::create(ANativeWindow *p_window, uint32_t p_width, uint32_t p_height) {
++	Ref<RenderingNativeSurfaceAndroid> result;
++	return result;
++}
++
++RenderingContextDriver *RenderingNativeSurfaceAndroid::create_rendering_context(const String &p_rendering_driver) {
++	return nullptr;
++}
++
++GLManager *RenderingNativeSurfaceAndroid::create_gl_manager(const String &p_rendering_driver) {
++	return nullptr;
++}
++
++void *RenderingNativeSurfaceAndroid::get_native_id() const {
++	return nullptr;
++}
++
++RenderingNativeSurfaceAndroid::RenderingNativeSurfaceAndroid() {
++	// Does nothing.
++}
++
++RenderingNativeSurfaceAndroid::~RenderingNativeSurfaceAndroid() {
++	// Does nothing.
++}
++
++#endif
++
++void register_core_android_api() {
++	GDREGISTER_ABSTRACT_CLASS(RenderingNativeSurfaceAndroid);
++}
++
++void unregister_core_android_api() {
++}
++
+ void register_android_api() {
+ #if !defined(ANDROID_ENABLED)
+ 	// On Android platforms, the `java_class_wrapper` instantiation occurs in
+diff --git a/platform/android/detect.py b/platform/android/detect.py
+index 42c9cefa9693b43d59055a7bd2a23d3a62659a12..ef9ed297e884606de61975f06e9bbe7802941a5e 100644
+--- a/platform/android/detect.py
++++ b/platform/android/detect.py
+@@ -62,6 +62,7 @@ def get_opts():
+             "Path to the AccessKit C SDK",
+             os.path.join(deps_folder, "accesskit"),
+         ),
++        ("angle_libs", "Path to the ANGLE static libraries", ""),
+     ]
+ 
+ 
+@@ -102,7 +103,7 @@ def get_flags():
+     return {
+         "arch": "arm64",
+         "target": "template_debug",
+-        "supported": ["mono"],
++        "supported": ["library", "mono"],
+     }
+ 
+ 
+@@ -298,10 +299,12 @@ def configure(env: "SConsEnvironment"):
+     env.Append(LINKFLAGS=["-Wl,--gc-sections", "-Wl,--no-undefined", "-Wl,-z,now"])
+     env.Append(LINKFLAGS=["-Wl,--build-id"])
+     env.Append(LINKFLAGS=["-Wl,-soname,libgodot_android.so"])
++    env.Append(LINKFLAGS="-Wl,--build-id=sha1")
+ 
+     env.Prepend(CPPPATH=["#platform/android"])
+     env.Append(CPPDEFINES=["ANDROID_ENABLED", "UNIX_ENABLED"])
+-    env.Append(LIBS=["OpenSLES", "EGL", "android", "log", "z", "dl"])
++    if env["library_type"] != "static_library":
++        env.Append(LIBS=["OpenSLES", "android", "log", "z", "dl"])
+ 
+     if env["vulkan"]:
+         env.Append(CPPDEFINES=["VULKAN_ENABLED"])
+@@ -310,8 +313,14 @@ def configure(env: "SConsEnvironment"):
+             env.Append(CPPDEFINES=["SWAPPY_FRAME_PACING_ENABLED"])
+             env.Append(LIBS=["swappy_static"])
+         if not env["use_volk"]:
+-            env.Append(LIBS=["vulkan"])
++            if env["library_type"] != "static_library":
++                env.Append(LIBS=["vulkan"])
+ 
+     if env["opengl3"]:
+         env.Append(CPPDEFINES=["GLES3_ENABLED"])
+-        env.Append(LIBS=["GLESv3"])
++        # if env["library_type"] != "static_library":
++        #     env.Append(LIBS=["GLESv3", "EGL"])
++
++        if env["angle_libs"] != "":
++            env.Append(CPPDEFINES=["EGL_ENABLED", "ANGLE_ENABLED"])
++            env.Prepend(CPPPATH=["#thirdparty/angle/include"])
+diff --git a/platform/android/display_server_android.cpp b/platform/android/display_server_android.cpp
+index eb3521321c4b457e48e9e85eeda7ffafcdeb90af..5c424efa7517ad9c0add0aa149697c90fe61e794 100644
+--- a/platform/android/display_server_android.cpp
++++ b/platform/android/display_server_android.cpp
+@@ -33,6 +33,7 @@
+ #include "java_godot_io_wrapper.h"
+ #include "java_godot_wrapper.h"
+ #include "os_android.h"
++#include "rendering_native_surface_android.h"
+ #include "tts_android.h"
+ 
+ #include "core/config/project_settings.h"
+@@ -45,16 +46,13 @@
+ #if defined(RD_ENABLED)
+ #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
+ #include "servers/rendering/rendering_device.h"
+-
+-#if defined(VULKAN_ENABLED)
+-#include "rendering_context_driver_vulkan_android.h"
+-#endif
+ #endif
+ 
+ #ifdef GLES3_ENABLED
++#include "platform_gl.h"
++
+ #include "drivers/gles3/rasterizer_gles3.h"
+ 
+-#include <EGL/egl.h>
+ #endif
+ 
+ #if defined(RD_ENABLED)
+@@ -62,6 +60,10 @@ static RenderingContextDriver *rendering_context_global = nullptr;
+ static bool rendering_context_global_checked = false;
+ #endif
+ 
++#if defined(VULKAN_ENABLED)
++#include "rendering_context_driver_vulkan_android.h"
++#endif
++
+ DisplayServerAndroid *DisplayServerAndroid::get_singleton() {
+ 	return static_cast<DisplayServerAndroid *>(DisplayServer::get_singleton());
+ }
+@@ -772,26 +774,22 @@ void DisplayServerAndroid::reset_window() {
+ 		DisplayServerEnums::VSyncMode last_vsync_mode = rendering_context_global->window_get_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID);
+ 		rendering_context_global->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
+ 
+-		union {
+-#ifdef VULKAN_ENABLED
+-			RenderingContextDriverVulkanAndroid::WindowPlatformData vulkan;
+-#endif
+-		} wpd;
++		Ref<RenderingNativeSurfaceAndroid> android_surface;
+ #ifdef VULKAN_ENABLED
+ 		if (rendering_driver == "vulkan") {
+ 			ANativeWindow *native_window = OS_Android::get_singleton()->get_native_window();
+ 			ERR_FAIL_NULL(native_window);
+-			wpd.vulkan.window = native_window;
++
++			Size2i display_size = OS_Android::get_singleton()->get_display_size();
++			android_surface = RenderingNativeSurfaceAndroid::create(native_window, display_size.width, display_size.height);
+ 		}
+ #endif
+ 
+-		if (rendering_context_global->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
++		if (rendering_context_global->window_create(DisplayServerEnums::MAIN_WINDOW_ID, android_surface) != OK) {
+ 			ERR_PRINT(vformat("Failed to reset %s window.", rendering_driver));
+ 			return;
+ 		}
+ 
+-		Size2i display_size = OS_Android::get_singleton()->get_display_size();
+-		rendering_context_global->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, display_size.width, display_size.height);
+ 		rendering_context_global->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, last_vsync_mode);
+ 
+ 		if (rendering_device) {
+@@ -822,30 +820,53 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
+ 
+ 	native_menu = memnew(NativeMenu);
+ 
++#if defined(RD_ENABLED)
++	rendering_context = nullptr;
++	rendering_device = nullptr;
++
++	Ref<RenderingNativeSurfaceAndroid> android_surface;
+ #ifdef VULKAN_ENABLED
+ 	if (rendering_driver == "vulkan") {
+-		check_vulkan_global_context(true);
+-		if (rendering_context_global == nullptr) {
+-			ERR_PRINT("Can't initialize display server with Vulkan driver because no Vulkan context is available.");
+-			r_error = ERR_UNAVAILABLE;
+-			return;
+-		}
+-
+ 		ANativeWindow *native_window = OS_Android::get_singleton()->get_native_window();
+ 		ERR_FAIL_NULL(native_window);
++		Size2i display_size = OS_Android::get_singleton()->get_display_size();
++		android_surface = RenderingNativeSurfaceAndroid::create(native_window, display_size.width, display_size.height);
++	}
++#endif
+ 
+-		RenderingContextDriverVulkanAndroid::WindowPlatformData wpd;
+-		wpd.window = native_window;
++	if (android_surface.is_valid()) {
++		rendering_context = android_surface->create_rendering_context(rendering_driver);
++	}
+ 
+-		if (rendering_context_global->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
++	if (rendering_context) {
++		if (rendering_context->initialize() != OK) {
++			memdelete(rendering_context);
++			rendering_context = nullptr;
++#if defined(GLES3_ENABLED)
++			bool fallback_to_opengl3 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl3");
++			if (fallback_to_opengl3 && rendering_driver != "opengl3") {
++				WARN_PRINT("Your device does not seem to support Vulkan, switching to OpenGL 3.");
++				rendering_driver = "opengl3";
++				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
++				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
++			} else
++#endif
++			{
++				ERR_PRINT(vformat("Failed to initialize %s context", rendering_driver));
++				r_error = ERR_UNAVAILABLE;
++				return;
++			}
++		}
++	}
++
++	if (rendering_context) {
++		if (rendering_context_global->window_create(DisplayServerEnums::MAIN_WINDOW_ID, android_surface) != OK) {
+ 			ERR_PRINT(vformat("Failed to create %s window.", rendering_driver));
+ 			r_error = ERR_UNAVAILABLE;
+ 			return;
+ 		}
+ 
+-		Size2i display_size = OS_Android::get_singleton()->get_display_size();
+-		rendering_context_global->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, display_size.width, display_size.height);
+-		rendering_context_global->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, p_vsync_mode);
++		rendering_context->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, p_vsync_mode);
+ 
+ 		rendering_device = memnew(RenderingDevice);
+ 		if (rendering_device->initialize(rendering_context_global, DisplayServerEnums::MAIN_WINDOW_ID) != OK) {
+diff --git a/platform/android/display_server_android.h b/platform/android/display_server_android.h
+index 9d7b297a4dd3058f0629b84b85303a327eee582f..ed792496dc5633b47e0beca10a9facea4295c25c 100644
+--- a/platform/android/display_server_android.h
++++ b/platform/android/display_server_android.h
+@@ -79,6 +79,7 @@ class DisplayServerAndroid : public DisplayServer {
+ 	DisplayServerEnums::CursorShape cursor_shape = DisplayServerEnums::CursorShape::CURSOR_ARROW;
+ 
+ #if defined(RD_ENABLED)
++	RenderingContextDriver *rendering_context = nullptr;
+ 	RenderingDevice *rendering_device = nullptr;
+ #endif
+ 	NativeMenu *native_menu = nullptr;
+diff --git a/platform/android/java/app/config.gradle b/platform/android/java/app/config.gradle
+index 03dfe43c066e76507b86b7ee7f92908dee16ea63..3389c2a27bfaa827712c41b3ea94e48f4bc5067d 100644
+--- a/platform/android/java/app/config.gradle
++++ b/platform/android/java/app/config.gradle
+@@ -122,6 +122,12 @@ ext.generateGodotLibraryVersion = { List<String> requiredKeys ->
+         }
+ 
+         if (requiredKeys.empty) {
++            if (map.containsKey("status")) {
++                String statusFromEnv = System.getenv('GODOT_VERSION_STATUS')
++                if (statusFromEnv != null && !statusFromEnv.empty) {
++                    map["status"] = statusFromEnv
++                }
++            }
+             libraryVersionName = map.values().join(".")
+             try {
+                 if (map.containsKey("status")) {
+diff --git a/platform/android/java/lib/build.gradle b/platform/android/java/lib/build.gradle
+index e8f7f6a888014a1976772c0d3eba64e022395df7..a291adfb69c8bbd576c1869e21108fc62e8fdf48 100644
+--- a/platform/android/java/lib/build.gradle
++++ b/platform/android/java/lib/build.gradle
+@@ -4,6 +4,7 @@ plugins {
+ }
+ 
+ ext {
++    DEV_PUBLISH_ARTIFACT_ID = 'godot-dev'
+     DEBUG_PUBLISH_ARTIFACT_ID = 'godot-debug'
+     PUBLISH_ARTIFACT_ID = 'godot'
+     TOOLS_PUBLISH_ARTIFACT_ID = 'godot-tools'
+@@ -167,6 +168,10 @@ android {
+     }
+ 
+     publishing {
++        singleVariant("templateDev") {
++            withSourcesJar()
++            withJavadocJar()
++        }
+         singleVariant("templateDebug") {
+             withSourcesJar()
+             withJavadocJar()
+diff --git a/platform/android/java/scripts/publish-module.gradle b/platform/android/java/scripts/publish-module.gradle
+index 467d3f9d98ae577678ada58b5defaac247ed938e..45da191f91c87bd3235508b3ec7ebf079e876f15 100644
+--- a/platform/android/java/scripts/publish-module.gradle
++++ b/platform/android/java/scripts/publish-module.gradle
+@@ -6,7 +6,65 @@ version = PUBLISH_VERSION
+ 
+ afterEvaluate {
+     publishing {
++        repositories {
++            maven {
++                name = 'prebuiltRepo'
++                url = prebuiltRepo
++            }
++        }
+         publications {
++            templateDev(MavenPublication) {
++                from components.findByName('templateDev')
++
++                // The coordinates of the library, being set from variables that
++                // we'll set up later
++                groupId ossrhGroupId
++                artifactId DEV_PUBLISH_ARTIFACT_ID
++                version PUBLISH_VERSION
++
++                // Mostly self-explanatory metadata
++                pom {
++                    name = DEV_PUBLISH_ARTIFACT_ID
++                    description = 'Godot Engine Android Library - (Debug) Template Build'
++                    url = 'https://godotengine.org/'
++                    licenses {
++                        license {
++                            name = 'MIT License'
++                            url = 'https://github.com/godotengine/godot/blob/master/LICENSE.txt'
++                        }
++                    }
++                    developers {
++                        developer {
++                            id = 'm4gr3d'
++                            name = 'Fredia Huya-Kouadio'
++                            email = 'fhuyakou@gmail.com'
++                        }
++                        developer {
++                            id = 'reduz'
++                            name = 'Juan Linietsky'
++                            email = 'reduzio@gmail.com'
++                        }
++                        developer {
++                            id = 'akien-mga'
++                            name = 'Rémi Verschelde'
++                            email = 'rverschelde@gmail.com'
++                        }
++                        developer {
++                            id = 'godotengine'
++                            name = 'Godot Engine contributors'
++                            email = 'contact@godotengine.org'
++                        }
++                    }
++
++                    // Version control info - if you're using GitHub, follow the
++                    // format as seen here
++                    scm {
++                        connection = 'scm:git:github.com/godotengine/godot.git'
++                        developerConnection = 'scm:git:ssh://github.com/godotengine/godot.git'
++                        url = 'https://github.com/godotengine/godot/tree/master'
++                    }
++                }
++            }
+             templateDebug(MavenPublication) {
+                 from components.templateDebug
+ 
+@@ -167,11 +225,13 @@ afterEvaluate {
+     }
+ }
+ 
+-signing {
+-    useInMemoryPgpKeys(
+-        rootProject.ext["signing.keyId"],
+-        rootProject.ext["signing.key"],
+-        rootProject.ext["signing.password"],
+-    )
+-    sign publishing.publications
++if (!rootProject.ext["signing.disabled"].equalsIgnoreCase("true")) {
++    signing {
++        useInMemoryPgpKeys(
++            rootProject.ext["signing.keyId"],
++            rootProject.ext["signing.key"],
++            rootProject.ext["signing.password"],
++        )
++        sign publishing.publications
++    }
+ }
+diff --git a/platform/android/java/scripts/publish-root.gradle b/platform/android/java/scripts/publish-root.gradle
+index b32abefab712102e66cbd97a6c229440d2b8c231..9b4f6a580eef6ca21db216d67540908195408495 100644
+--- a/platform/android/java/scripts/publish-root.gradle
++++ b/platform/android/java/scripts/publish-root.gradle
+@@ -1,38 +1,51 @@
+-// Create variables with empty default values
+-ext["signing.keyId"] = ''
+-ext["signing.password"] = ''
+-ext["signing.key"] = ''
+-ext["ossrhGroupId"] = ''
+-ext["ossrhUsername"] = ''
+-ext["ossrhPassword"] = ''
+-ext["sonatypeStagingProfileId"] = ''
++ // Create variables with empty default values
++ ext["signing.disabled"] = ''
++ ext["signing.keyId"] = ''
++ ext["signing.password"] = ''
++ ext["signing.key"] = ''
++ ext["ossrhGroupId"] = ''
++ ext["ossrhUsername"] = ''
++ ext["ossrhPassword"] = ''
++ ext["sonatypeStagingProfileId"] = ''
++ ext["prebuiltRepo"] = ''
+ 
+-File secretPropsFile = project.rootProject.file('local.properties')
+-if (secretPropsFile.exists()) {
+-    // Read local.properties file first if it exists
+-    Properties p = new Properties()
+-    new FileInputStream(secretPropsFile).withCloseable { is -> p.load(is) }
+-    p.each { name, value -> ext[name] = value }
+-} else {
+-    // Use system environment variables
+-    ext["ossrhGroupId"] = System.getenv('OSSRH_GROUP_ID')
+-    ext["ossrhUsername"] = System.getenv('OSSRH_USERNAME')
+-    ext["ossrhPassword"] = System.getenv('OSSRH_PASSWORD')
+-    ext["sonatypeStagingProfileId"] = System.getenv('SONATYPE_STAGING_PROFILE_ID')
+-    ext["signing.keyId"] = System.getenv('SIGNING_KEY_ID')
+-    ext["signing.password"] = System.getenv('SIGNING_PASSWORD')
+-    ext["signing.key"] = System.getenv('SIGNING_KEY')
+-}
++ File secretPropsFile = project.rootProject.file('local.properties')
++ if (secretPropsFile.exists()) {
++     // Read local.properties file first if it exists
++     Properties p = new Properties()
++     new FileInputStream(secretPropsFile).withCloseable { is -> p.load(is) }
++     p.each { name, value -> ext[name] = value }
++ }
+ 
+-// Set up Sonatype repository
+-nexusPublishing {
+-    repositories {
+-        sonatype {
+-            stagingProfileId = sonatypeStagingProfileId
+-            username = ossrhUsername
+-            password = ossrhPassword
+-            nexusUrl.set(uri("https://ossrh-staging-api.central.sonatype.com/service/local/"))
+-            snapshotRepositoryUrl.set(uri("https://central.sonatype.com/repository/maven-snapshots/"))
+-        }
+-    }
+-}
++ // Define environment variable fallback map
++ def envFallback = [
++     "ossrhGroupId"            : System.getenv('OSSRH_GROUP_ID'),
++     "ossrhUsername"           : System.getenv('OSSRH_USERNAME'),
++     "ossrhPassword"           : System.getenv('OSSRH_PASSWORD'),
++     "sonatypeStagingProfileId": System.getenv('SONATYPE_STAGING_PROFILE_ID'),
++     "signing.keyId"           : System.getenv('SIGNING_KEY_ID'),
++     "signing.password"        : System.getenv('SIGNING_PASSWORD'),
++     "signing.key"             : System.getenv('SIGNING_KEY'),
++     "signing.disabled"        : System.getenv('SIGNING_DISABLED'),
++     "prebuiltRepo"            : System.getenv('PREBUILT_REPO')
++ ]
++
++ // Apply fallback for any properties that are still empty
++ envFallback.each { name, value ->
++     if (value != null && (ext[name] == null || ext[name].toString().trim() == '')) {
++         ext[name] = value
++     }
++ }
++
++ // Set up Sonatype repository
++ nexusPublishing {
++     repositories {
++         sonatype {
++             stagingProfileId = sonatypeStagingProfileId
++             username = ossrhUsername
++             password = ossrhPassword
++             nexusUrl.set(uri("https://ossrh-staging-api.central.sonatype.com/service/local/"))
++             snapshotRepositoryUrl.set(uri("https://central.sonatype.com/repository/maven-snapshots/"))
++         }
++     }
++ }
+diff --git a/platform/android/jni_utils.cpp b/platform/android/jni_utils.cpp
+index c0e48d6b286b7d4fb342b665f87bd6f3583f9274..fc6f76072857031c5d6d9c902b9d83dfb1a9c9df 100644
+--- a/platform/android/jni_utils.cpp
++++ b/platform/android/jni_utils.cpp
+@@ -255,8 +255,9 @@ jobject _variant_to_jobject(JNIEnv *env, Variant::Type p_type, const Variant *p_
+ 		} break;
+ 
+ 		// Add default to prevent compiler warning about not handling all types.
+-		default:
+-			break;
++		default: {
++			ret = nullptr;
++		} break;
+ 	}
+ 
+ 	return env->PopLocalFrame(ret);
+diff --git a/platform/android/libgodot_android.cpp b/platform/android/libgodot_android.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b12b9687bab92b0fd4aafad43c752b79b7012183
+--- /dev/null
++++ b/platform/android/libgodot_android.cpp
+@@ -0,0 +1,98 @@
++/**************************************************************************/
++/*  libgodot_android.cpp                                                  */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "libgodot_android.h"
++
++#include "dir_access_jandroid.h"
++#include "file_access_android.h"
++#include "file_access_filesystem_jandroid.h"
++#include "java_godot_io_wrapper.h"
++#include "net_socket_android.h"
++#include "os_android.h"
++#include "thread_jandroid.h"
++
++#include "core/extension/godot_instance.h"
++#include "core/io/libgodot_logger.h"
++#include "editor/plugins/editor_plugin.h"
++#include "main/main.h"
++#include "servers/movie_writer/movie_writer.h"
++
++#include <jni.h>
++
++static OS_Android *os = nullptr;
++
++static GodotInstance *instance = nullptr;
++
++extern LIBGODOT_API GDExtensionObjectPtr libgodot_create_godot_instance_android(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func, LogCallbackFunction p_log_func, LogCallbackData p_log_data, JNIEnv *env, jobject p_asset_manager, jobject p_net_utils, jobject p_directory_access_handler, jobject p_file_access_handler, jobject p_godot_io_wrapper) {
++	ERR_FAIL_COND_V_MSG(instance != nullptr, nullptr, "Only one Godot Instance may be created.");
++
++	JavaVM *jvm;
++	env->GetJavaVM(&jvm);
++
++	init_thread_jandroid(jvm, env);
++
++	FileAccessAndroid::setup(p_asset_manager);
++	DirAccessJAndroid::setup(p_directory_access_handler);
++	FileAccessFilesystemJAndroid::setup(p_file_access_handler);
++	NetSocketAndroid::setup(p_net_utils);
++	GodotIOJavaWrapper *godot_io_wrapper = new GodotIOJavaWrapper(env, p_godot_io_wrapper);
++
++	os = new OS_Android(nullptr, godot_io_wrapper, false);
++	if (p_log_func != nullptr && p_log_data != nullptr) {
++		LibGodotLogger *logger = memnew(LibGodotLogger);
++		logger->set_callback_function(p_log_func, p_log_data);
++		os->add_logger(logger);
++	}
++
++	Error err = Main::setup(p_argv[0], p_argc - 1, &p_argv[1], false);
++	if (err != OK) {
++		return nullptr;
++	}
++
++	instance = memnew(GodotInstance);
++	if (!instance->initialize(p_init_func)) {
++		memdelete(instance);
++		instance = nullptr;
++		return nullptr;
++	}
++
++	return (GDExtensionObjectPtr)instance;
++}
++
++extern LIBGODOT_API void libgodot_destroy_godot_instance(GDExtensionObjectPtr p_godot_instance) {
++	GodotInstance *godot_instance = (GodotInstance *)p_godot_instance;
++	if (instance == godot_instance) {
++		godot_instance->stop();
++		memdelete(godot_instance);
++		instance = nullptr;
++		Main::cleanup(true);
++		delete OS_Android::get_singleton();
++	}
++}
+diff --git a/platform/android/libgodot_android.h b/platform/android/libgodot_android.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0193a50fef9f965f48a6f188fcf27f2f152d0c5a
+--- /dev/null
++++ b/platform/android/libgodot_android.h
+@@ -0,0 +1,76 @@
++/**************************************************************************/
++/*  libgodot_android.h                                                    */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#if __has_include("core/extension/libgodot.h")
++#include "core/extension/libgodot.h"
++#elif __has_include("libgodot.h")
++#include "libgodot.h"
++#else
++#error libgodot.h is required
++#endif
++
++#include <jni.h>
++
++/**
++ * @name libgodot_create_godot_instance_android
++ * @since 4.4
++ *
++ * Creates a new Godot instance.
++ *
++ * @param p_argc The number of command line arguments.
++ * @param p_argv The C-style array of command line arguments.
++ * @param p_init_func GDExtension initialization function of the host application.
++ * @param p_log_func Initialization log function, called with log message c string.
++ * @param p_log_data User data passed to p_log_func.
++ *
++ * @return A pointer to created \ref GodotInstance GDExtension object or nullptr if there was an error.
++ */
++LIBGODOT_API GDExtensionObjectPtr libgodot_create_godot_instance_android(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func, LogCallbackFunction p_log_func, LogCallbackData p_log_data, JNIEnv *env, jobject p_asset_manager, jobject p_net_utils, jobject p_directory_access_handler, jobject p_file_access_handler, jobject p_godot_io_wrapper);
++
++/**
++ * @name libgodot_destroy_godot_instance
++ * @since 4.4
++ *
++ * Destroys an existing Godot instance.
++ *
++ * @param p_godot_instance The reference to the GodotInstance object to destroy.
++ *
++ */
++LIBGODOT_API void libgodot_destroy_godot_instance(GDExtensionObjectPtr p_godot_instance);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/platform/android/os_android.cpp b/platform/android/os_android.cpp
+index 833d5a59d406dd49a4f02a55d4c567f3d31f064f..31c3a030133e3838748b853a4b1aa11e6045c9a4 100644
+--- a/platform/android/os_android.cpp
++++ b/platform/android/os_android.cpp
+@@ -52,6 +52,7 @@
+ #include "drivers/unix/file_access_unix.h"
+ #include "main/main.h"
+ #include "scene/main/scene_tree.h"
++#include "servers/display/display_server_embedded.h"
+ #include "servers/rendering/rendering_server.h"
+ 
+ #ifdef TOOLS_ENABLED
+@@ -142,10 +143,12 @@ void OS_Android::initialize() {
+ }
+ 
+ void OS_Android::initialize_joypads() {
++#ifndef LIBGODOT_ENABLED
+ 	Input::get_singleton()->set_fallback_mapping(godot_java->get_input_fallback_mapping());
+ 
+ 	// This queries/updates the currently connected devices/joypads.
+ 	godot_java->init_input_devices();
++#endif
+ }
+ 
+ void OS_Android::set_main_loop(MainLoop *p_main_loop) {
+@@ -175,15 +178,27 @@ GodotIOJavaWrapper *OS_Android::get_godot_io_java() {
+ }
+ 
+ bool OS_Android::request_permission(const String &p_name) {
++#ifdef LIBGODOT_ENABLED
++	return false;
++#else
+ 	return godot_java->request_permission(p_name);
++#endif
+ }
+ 
+ bool OS_Android::request_permissions() {
++#ifdef LIBGODOT_ENABLED
++	return false;
++#else
+ 	return godot_java->request_permissions();
++#endif
+ }
+ 
+ Vector<String> OS_Android::get_granted_permissions() const {
++#ifdef LIBGODOT_ENABLED
++	return Vector<String>();
++#else
+ 	return godot_java->get_granted_permissions();
++#endif
+ }
+ 
+ bool OS_Android::copy_dynamic_library(const String &p_library_path, const String &p_target_dir, String *r_copy_path) {
+@@ -449,12 +464,15 @@ void OS_Android::_show_editor_game_dock() {
+ 
+ void OS_Android::main_loop_focusout() {
+ 	DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
++
++#ifndef LIBGODOT_ENABLED
+ 	if (dsa) {
+ 		dsa->send_window_event(DisplayServerEnums::WINDOW_EVENT_FOCUS_OUT);
+ 	}
+ 	if (OS::get_singleton()->get_main_loop()) {
+ 		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_OUT);
+ 	}
++#endif
+ 
+ 	if (dsa) {
+ 		// Only pause when we are not in PiP mode.
+@@ -463,6 +481,7 @@ void OS_Android::main_loop_focusout() {
+ }
+ 
+ void OS_Android::main_loop_focusin() {
++#ifndef LIBGODOT_ENABLED
+ 	DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
+ 	if (dsa) {
+ 		dsa->send_window_event(DisplayServerEnums::WINDOW_EVENT_FOCUS_IN);
+@@ -470,6 +489,7 @@ void OS_Android::main_loop_focusin() {
+ 	if (OS::get_singleton()->get_main_loop()) {
+ 		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_IN);
+ 	}
++#endif
+ 	audio_driver_android.set_pause(false);
+ }
+ 
+@@ -481,6 +501,9 @@ String OS_Android::get_resource_dir() const {
+ #ifdef TOOLS_ENABLED
+ 	return OS_Unix::get_resource_dir();
+ #else
++	if (!asset_path_prefix.is_empty()) {
++		return asset_path_prefix;
++	}
+ 	if (remote_fs_dir.is_empty()) {
+ 		return "/"; // Android has its own filesystem for resources inside the APK
+ 	} else {
+@@ -858,7 +881,9 @@ ANativeWindow *OS_Android::get_native_window() const {
+ }
+ 
+ void OS_Android::vibrate_handheld(int p_duration_ms, float p_amplitude) {
++#ifndef LIBGODOT_ENABLED
+ 	godot_java->vibrate(p_duration_ms, p_amplitude);
++#endif
+ }
+ 
+ String OS_Android::get_config_path() const {
+@@ -921,13 +946,18 @@ bool OS_Android::_check_internal_feature_support(const String &p_feature) {
+ 	}
+ #endif
+ 
+-	if (godot_java->check_internal_feature_support(p_feature)) {
++	if (godot_java && godot_java->check_internal_feature_support(p_feature)) {
+ 		return true;
+ 	}
+ 
+ 	return false;
+ }
+ 
++Error OS_Android::set_cwd(const String &p_cwd) {
++	asset_path_prefix = p_cwd;
++	return OK;
++}
++
+ OS_Android::OS_Android(GodotJavaWrapper *p_godot_java, GodotIOJavaWrapper *p_godot_io_java, bool p_use_apk_expansion) {
+ 	display_size.width = DEFAULT_WINDOW_WIDTH;
+ 	display_size.height = DEFAULT_WINDOW_HEIGHT;
+@@ -954,22 +984,33 @@ OS_Android::OS_Android(GodotJavaWrapper *p_godot_java, GodotIOJavaWrapper *p_god
+ 	AudioDriverManager::add_driver(&audio_driver_android);
+ 
+ 	DisplayServerAndroid::register_android_driver();
++#ifdef LIBGODOT_ENABLED
++	DisplayServerEmbedded::register_embedded_driver();
++#endif
+ }
+ 
+ Error OS_Android::execute(const String &p_path, const List<String> &p_arguments, String *r_pipe, int *r_exitcode, bool read_stderr, Mutex *p_pipe_mutex, bool p_open_console) {
++#ifdef LIBGODOT_ENABLED
++	return OK;
++#else
+ 	if (p_path == ANDROID_EXEC_PATH) {
+ 		return create_instance(p_arguments);
+ 	} else {
+ 		return OS_Unix::execute(p_path, p_arguments, r_pipe, r_exitcode, read_stderr, p_pipe_mutex, p_open_console);
+ 	}
++#endif
+ }
+ 
+ Error OS_Android::create_process(const String &p_path, const List<String> &p_arguments, ProcessID *r_child_id, bool p_open_console) {
++#ifdef LIBGODOT_ENABLED
++	return OK;
++#else
+ 	if (p_path == ANDROID_EXEC_PATH) {
+ 		return create_instance(p_arguments, r_child_id);
+ 	} else {
+ 		return OS_Unix::create_process(p_path, p_arguments, r_child_id, p_open_console);
+ 	}
++#endif
+ }
+ 
+ Error OS_Android::create_instance(const List<String> &p_arguments, ProcessID *r_child_id) {
+@@ -984,14 +1025,19 @@ Error OS_Android::create_instance(const List<String> &p_arguments, ProcessID *r_
+ }
+ 
+ Error OS_Android::kill(const ProcessID &p_pid) {
+-	if (godot_java->force_quit(nullptr, p_pid)) {
++	// TODO: Disable kill in libgodot mode
++	if (godot_java && godot_java->force_quit(nullptr, p_pid)) {
+ 		return OK;
+ 	}
+ 	return OS_Unix::kill(p_pid);
+ }
+ 
+ String OS_Android::get_system_ca_certificates() {
++#ifdef LIBGODOT_ENABLED
++	return String();
++#else
+ 	return godot_java->get_ca_certificates();
++#endif
+ }
+ 
+ Error OS_Android::get_entropy(uint8_t *r_buffer, int p_bytes) {
+@@ -1010,11 +1056,13 @@ Error OS_Android::setup_remote_filesystem(const String &p_server_host, int p_por
+ }
+ 
+ void OS_Android::load_platform_gdextensions() const {
++#ifndef LIBGODOT_ENABLED
+ 	Vector<String> extension_list_config_file = godot_java->get_gdextension_list_config_file();
+ 	for (String config_file_path : extension_list_config_file) {
+ 		GDExtensionManager::LoadStatus err = GDExtensionManager::get_singleton()->load_extension(config_file_path);
+ 		ERR_CONTINUE_MSG(err == GDExtensionManager::LOAD_STATUS_FAILED, "Error loading platform extension: " + config_file_path);
+ 	}
++#endif
+ }
+ 
+ OS_Android::~OS_Android() {
+diff --git a/platform/android/os_android.h b/platform/android/os_android.h
+index 7daf31670ca6a467384265898e87cf821094da6a..c6b4f4f14e1d7d8e8084b2dd2b0822f071ae0aaf 100644
+--- a/platform/android/os_android.h
++++ b/platform/android/os_android.h
+@@ -85,6 +85,8 @@ private:
+ 	void _load_system_font_config() const;
+ 	String get_system_property(const char *key) const;
+ 
++	String asset_path_prefix = "";
++
+ public:
+ 	static const char *ANDROID_EXEC_PATH;
+ 	static const int DEFAULT_WINDOW_WIDTH = 760;
+@@ -100,6 +102,9 @@ public:
+ 
+ 	virtual void initialize_joypads() override;
+ 
++	virtual Error set_cwd(const String &p_cwd) override;
++	String get_asset_path_prefix() { return asset_path_prefix; }
++
+ 	virtual void set_main_loop(MainLoop *p_main_loop) override;
+ 	virtual void delete_main_loop() override;
+ 
+diff --git a/platform/android/platform_gl.h b/platform/android/platform_gl.h
+index b81a13e3ea114a977db1ec432d33a5c1f0ebeac1..c20e8ca18b9efbf56426aea73e8ac80423963374 100644
+--- a/platform/android/platform_gl.h
++++ b/platform/android/platform_gl.h
+@@ -34,7 +34,17 @@
+ #define GLES_API_ENABLED // Allow using GLES.
+ #endif
+ 
++#ifdef GLAD_ENABLED
++
++#include "glad/egl.h"
++#include "glad/gl.h"
++
++#else
++
++#define EGL_EGLEXT_PROTOTYPES true
++
+ // IWYU pragma: begin_exports.
+ #include <GLES3/gl3.h>
+ #include <GLES3/gl3ext.h>
+ // IWYU pragma: end_exports.
++#endif
+diff --git a/platform/android/rendering_context_driver_vulkan_android.cpp b/platform/android/rendering_context_driver_vulkan_android.cpp
+index 7e1a202effa25fe84c569945dfe87295dd103bcf..f261f6b60d2489187ea8cbd7c276459f097f39d9 100644
+--- a/platform/android/rendering_context_driver_vulkan_android.cpp
++++ b/platform/android/rendering_context_driver_vulkan_android.cpp
+@@ -30,6 +30,10 @@
+ 
+ #include "rendering_context_driver_vulkan_android.h"
+ 
++#include "rendering_native_surface_android.h"
++
++#include "drivers/vulkan/rendering_native_surface_vulkan.h"
++
+ #ifdef VULKAN_ENABLED
+ 
+ #include "core/variant/variant.h"
+@@ -40,20 +44,22 @@ const char *RenderingContextDriverVulkanAndroid::_get_platform_surface_extension
+ 	return VK_KHR_ANDROID_SURFACE_EXTENSION_NAME;
+ }
+ 
+-RenderingContextDriver::SurfaceID RenderingContextDriverVulkanAndroid::surface_create(const void *p_platform_data) {
+-	const WindowPlatformData *wpd = (const WindowPlatformData *)(p_platform_data);
++RenderingContextDriver::SurfaceID RenderingContextDriverVulkanAndroid::surface_create(Ref<RenderingNativeSurface> p_native_surface) {
++	Ref<RenderingNativeSurfaceAndroid> android_native_surface = Object::cast_to<RenderingNativeSurfaceAndroid>(*p_native_surface);
++	ERR_FAIL_COND_V(android_native_surface.is_null(), SurfaceID());
+ 
+ 	VkAndroidSurfaceCreateInfoKHR create_info = {};
+ 	create_info.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+-	create_info.window = wpd->window;
++	create_info.window = android_native_surface->get_window();
+ 
+ 	VkSurfaceKHR vk_surface = VK_NULL_HANDLE;
+ 	VkResult err = vkCreateAndroidSurfaceKHR(instance_get(), &create_info, get_allocation_callbacks(VK_OBJECT_TYPE_SURFACE_KHR), &vk_surface);
+ 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, SurfaceID(), vformat("Couldn't create Android Surface (VkResult error %d).", err));
+ 
+-	Surface *surface = memnew(Surface);
+-	surface->vk_surface = vk_surface;
+-	return SurfaceID(surface);
++	Ref<RenderingNativeSurfaceVulkan> vulkan_surface = RenderingNativeSurfaceVulkan::create(vk_surface);
++	RenderingContextDriver::SurfaceID result = RenderingContextDriverVulkan::surface_create(vulkan_surface);
++	surface_set_size(result, android_native_surface->get_width(), android_native_surface->get_height());
++	return result;
+ }
+ 
+ bool RenderingContextDriverVulkanAndroid::_use_validation_layers() const {
+diff --git a/platform/android/rendering_context_driver_vulkan_android.h b/platform/android/rendering_context_driver_vulkan_android.h
+index bd50e4ebb73c93429e45f539417a1d5e074a1660..e0ea89f737a991dd1c08f4ac861c5beeac499f81 100644
+--- a/platform/android/rendering_context_driver_vulkan_android.h
++++ b/platform/android/rendering_context_driver_vulkan_android.h
+@@ -34,21 +34,15 @@
+ 
+ #include "drivers/vulkan/rendering_context_driver_vulkan.h"
+ 
+-struct ANativeWindow;
+-
+ class RenderingContextDriverVulkanAndroid : public RenderingContextDriverVulkan {
+ private:
+ 	virtual const char *_get_platform_surface_extension() const override final;
+ 
+ protected:
+-	SurfaceID surface_create(const void *p_platform_data) override final;
++	SurfaceID surface_create(Ref<RenderingNativeSurface> p_native_surface) override final;
+ 	bool _use_validation_layers() const override final;
+ 
+ public:
+-	struct WindowPlatformData {
+-		ANativeWindow *window;
+-	};
+-
+ 	RenderingContextDriverVulkanAndroid() = default;
+ 	~RenderingContextDriverVulkanAndroid() override = default;
+ };
+diff --git a/platform/android/rendering_native_surface_android.cpp b/platform/android/rendering_native_surface_android.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1203ae245ebbb0cf59ddd8772808717094ad1e32
+--- /dev/null
++++ b/platform/android/rendering_native_surface_android.cpp
+@@ -0,0 +1,205 @@
++/**************************************************************************/
++/*  rendering_native_surface_android.cpp                                  */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "rendering_native_surface_android.h"
++
++#include "modules/regex/regex.h"
++
++#include <android/native_window.h>
++
++#if defined(VULKAN_ENABLED)
++#include "rendering_context_driver_vulkan_android.h"
++#endif
++
++#if defined(GLES3_ENABLED)
++#include "drivers/egl/egl_manager.h"
++#include "drivers/egl/gl_manager_embedded_angle.h"
++#include "servers/rendering/gl_manager.h"
++#include "servers/rendering/rendering_server.h"
++
++#include <EGL/egl.h>
++#include <GLES3/gl3.h>
++#include <android/native_window.h>
++#include <dlfcn.h>
++
++#define GL_ERR(expr) \
++	{ \
++		expr; \
++		GLenum err = glGetError(); \
++		if (err) { \
++			print_line(vformat("%s:%s: %x error", __FUNCTION__, #expr, err)); \
++		} \
++	}
++
++#ifndef EGL_KHR_platform_android
++#define EGL_KHR_platform_android 1
++#define EGL_PLATFORM_ANDROID_KHR 0x3141
++#endif /* EGL_KHR_platform_android */
++
++struct WindowData {
++	GLuint viewRenderbuffer = 0;
++	GLuint viewFramebuffer = 0;
++	GLuint depthRenderbuffer = 0;
++
++	EGLSurface surface = EGL_NO_SURFACE;
++	ANativeWindow *window = nullptr;
++	uint32_t width;
++	uint32_t height;
++};
++
++class GLManagerAndroid : public EGLManager {
++private:
++	virtual const char *_get_platform_extension_name() const override;
++	virtual EGLenum _get_platform_extension_enum() const override;
++	virtual EGLenum _get_platform_api_enum() const override;
++	virtual Vector<EGLAttrib> _get_platform_display_attributes() const override;
++	virtual Vector<EGLint> _get_platform_context_attribs() const override;
++
++public:
++	void window_resize(DisplayServerEnums::WindowID p_window_id, int p_width, int p_height) override {}
++	bool validate_driver() const override;
++
++	GLManagerAndroid() {}
++	~GLManagerAndroid() {}
++};
++
++const char *GLManagerAndroid::_get_platform_extension_name() const {
++	return "EGL_KHR_platform_android";
++}
++
++EGLenum GLManagerAndroid::_get_platform_extension_enum() const {
++	return EGL_PLATFORM_ANDROID_KHR;
++}
++
++Vector<EGLAttrib> GLManagerAndroid::_get_platform_display_attributes() const {
++	Vector<EGLAttrib> ret;
++	return ret;
++}
++
++EGLenum GLManagerAndroid::_get_platform_api_enum() const {
++	return EGL_OPENGL_ES_API;
++}
++
++Vector<EGLint> GLManagerAndroid::_get_platform_context_attribs() const {
++	Vector<EGLint> ret;
++	ret.push_back(EGL_CONTEXT_CLIENT_VERSION);
++	ret.push_back(3);
++	ret.push_back(EGL_NONE);
++
++	return ret;
++}
++
++#endif // GLES3_ENABLED
++
++void RenderingNativeSurfaceAndroid::_bind_methods() {
++	ClassDB::bind_static_method("RenderingNativeSurfaceAndroid", D_METHOD("create", "window", "width", "height"), &RenderingNativeSurfaceAndroid::create_api);
++	ClassDB::bind_method(D_METHOD("get_window"), &RenderingNativeSurfaceAndroid::get_window_api);
++	ClassDB::bind_method(D_METHOD("get_width"), &RenderingNativeSurfaceAndroid::get_width);
++	ClassDB::bind_method(D_METHOD("get_height"), &RenderingNativeSurfaceAndroid::get_height);
++}
++
++Ref<RenderingNativeSurfaceAndroid> RenderingNativeSurfaceAndroid::create_api(uint64_t p_window, uint32_t p_width, uint32_t p_height) {
++	return RenderingNativeSurfaceAndroid::create((ANativeWindow *)p_window, p_width, p_height);
++}
++
++Ref<RenderingNativeSurfaceAndroid> RenderingNativeSurfaceAndroid::create(ANativeWindow *p_window, uint32_t p_width, uint32_t p_height) {
++	Ref<RenderingNativeSurfaceAndroid> result = memnew(RenderingNativeSurfaceAndroid);
++	result->window = p_window;
++	result->width = p_width;
++	result->height = p_height;
++	return result;
++}
++
++RenderingContextDriver *RenderingNativeSurfaceAndroid::create_rendering_context(const String &p_driver_name) {
++#if defined(VULKAN_ENABLED)
++	if (p_driver_name == "vulkan") {
++		return memnew(RenderingContextDriverVulkanAndroid);
++	}
++#endif
++	return nullptr;
++}
++
++bool GLManagerAndroid::validate_driver() const {
++	void *handle = dlopen("libGLESv3.so", RTLD_LOCAL);
++	if (handle == nullptr) {
++		CRASH_NOW_MSG("Unable to open libGLESv3.so");
++	}
++	PFNGLGETSTRINGPROC getStringProc = (PFNGLGETSTRINGPROC)dlsym(handle, "glGetString");
++	ERR_FAIL_COND_V_MSG(getStringProc == nullptr, false, "Unable to load glGetString symbol");
++
++	const String rendering_device_name = String::utf8((const char *)getStringProc(GL_RENDERER));
++	const String rendering_device_vendor = String::utf8((const char *)getStringProc(GL_VENDOR));
++	print_line(vformat("Device name: %s", rendering_device_name));
++	print_line(vformat("Vendor: %s", rendering_device_vendor));
++	dlclose(handle);
++	if (rendering_device_name.contains("PowerVR") || rendering_device_vendor.contains("Imagination")) {
++		print_line("Detected Imagination GPU");
++	}
++	return true;
++}
++
++GLManager *RenderingNativeSurfaceAndroid::create_gl_manager(const String &p_driver_name) {
++#if defined(GLES3_ENABLED)
++	if (p_driver_name == "opengl3") {
++#ifdef GLAD_ENABLED
++		static const char *EGL_NAMES[] = { "libEGL.so" };
++		static const char *GL_NAMES[] = { "libGLESv3.so" };
++		gladSetupEGL(1, EGL_NAMES);
++		gladSetupGLES2(1, GL_NAMES);
++#endif
++		return memnew(GLManagerAndroid);
++	}
++#if defined(ANGLE_ENABLED)
++	if (p_driver_name == "opengl3_angle") {
++		setenv("ANGLE_FEATURE_OVERRIDES_DISABLED", "supportsSwapchainMaintenance1", 1);
++#ifdef GLAD_ENABLED
++		static const char *EGL_NAMES[] = { "libEGL_angle.so" };
++		static const char *GL_NAMES[] = { "libGLESv2_angle.so" };
++		gladSetupEGL(1, EGL_NAMES);
++		gladSetupGLES2(1, GL_NAMES);
++#endif
++		return memnew(GLManagerANGLE_Embedded);
++	}
++#endif
++#endif
++	return nullptr;
++}
++
++void *RenderingNativeSurfaceAndroid::get_native_id() const {
++	return (void *)window;
++}
++
++RenderingNativeSurfaceAndroid::RenderingNativeSurfaceAndroid() {
++	// Does nothing.
++}
++
++RenderingNativeSurfaceAndroid::~RenderingNativeSurfaceAndroid() {
++	// Does nothing.
++}
+diff --git a/platform/android/rendering_native_surface_android.h b/platform/android/rendering_native_surface_android.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a94aeba3ed775aa629b65a8a80b2e4ab442e00d5
+--- /dev/null
++++ b/platform/android/rendering_native_surface_android.h
+@@ -0,0 +1,75 @@
++/**************************************************************************/
++/*  rendering_native_surface_android.h                                    */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#include "core/variant/native_ptr.h"
++#include "servers/rendering/rendering_native_surface.h"
++
++struct ANativeWindow;
++
++class RenderingNativeSurfaceAndroid : public RenderingNativeSurface {
++	GDCLASS(RenderingNativeSurfaceAndroid, RenderingNativeSurface);
++
++	static void _bind_methods();
++
++	ANativeWindow *window;
++	uint32_t width;
++	uint32_t height;
++
++public:
++	static Ref<RenderingNativeSurfaceAndroid> create_api(uint64_t p_window, uint32_t p_width, uint32_t p_height);
++
++	static Ref<RenderingNativeSurfaceAndroid> create(ANativeWindow *p_window, uint32_t p_width, uint32_t p_height);
++
++	ANativeWindow *get_window() const {
++		return window;
++	}
++
++	uint64_t get_window_api() const {
++		return (uint64_t)window;
++	}
++
++	uint32_t get_width() const {
++		return width;
++	}
++
++	uint32_t get_height() const {
++		return height;
++	}
++
++	RenderingContextDriver *create_rendering_context(const String &p_driver_name) override;
++	GLManager *create_gl_manager(const String &p_driver_name) override;
++
++	void *get_native_id() const override;
++
++	RenderingNativeSurfaceAndroid();
++	~RenderingNativeSurfaceAndroid();
++};
+diff --git a/scene/main/window.cpp b/scene/main/window.cpp
+index 8b417ee7829028f0219a4c4f9027f8b6da1e7bbf..8716e6848b023e90e9b181cba35a582f13f62aba 100644
+--- a/scene/main/window.cpp
++++ b/scene/main/window.cpp
+@@ -753,7 +753,7 @@ bool Window::is_in_edited_scene_root() const {
+ 
+ void Window::_make_window() {
+ 	ERR_FAIL_COND(window_id != DisplayServerEnums::INVALID_WINDOW_ID);
+-	if (native_surface.is_valid()) {
++	if (native_surface != nullptr) {
+ 		window_id = DisplayServer::get_singleton()->create_native_window(native_surface);
+ 		ERR_FAIL_COND(window_id == DisplayServerEnums::INVALID_WINDOW_ID);
+ 
+@@ -828,7 +828,7 @@ void Window::_update_from_window() {
+ 
+ void Window::_clear_window() {
+ 	ERR_FAIL_COND(window_id == DisplayServerEnums::INVALID_WINDOW_ID);
+-	if (native_surface.is_valid()) {
++	if (native_surface != nullptr) {
+ 		DisplayServer::get_singleton()->delete_native_window(window_id);
+ 		window_id = DisplayServerEnums::INVALID_WINDOW_ID;
+ 
+@@ -1589,7 +1589,7 @@ Viewport *Window::get_embedder() const {
+ 		return nullptr;
+ 	}
+ 
+-	if (native_surface.is_valid()) {
++	if (native_surface != nullptr) {
+ 		return nullptr;
+ 	}
+ 
+diff --git a/servers/display/display_server_embedded.cpp b/servers/display/display_server_embedded.cpp
+index 99717e8dc7e91514227b9ab2079a26a761176224..d9165e7c508a3a9da4d5542856263a6715e9d57f 100644
+--- a/servers/display/display_server_embedded.cpp
++++ b/servers/display/display_server_embedded.cpp
+@@ -75,7 +75,7 @@ void DisplayServerEmbedded::_bind_methods() {
+ }
+ 
+ DisplayServerEmbedded::DisplayServerEmbedded(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, Error &r_error) {
+-	ERR_FAIL_COND_MSG(native_surface.is_null(), "Native surface has not been set.");
++	ERR_FAIL_NULL_MSG(native_surface, "Native surface has not been set.");
+ 
+ 	rendering_driver = p_rendering_driver;
+ 

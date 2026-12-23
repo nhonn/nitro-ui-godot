@@ -1,0 +1,1557 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Fri, 18 Sep 2026 15:20:39 +0200
+Subject: [PATCH 26/32] LibGodot: Refactor GLES embedding support
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ drivers/egl/egl_manager.cpp                   | 259 +++++++++++++-----
+ drivers/egl/egl_manager.h                     |  26 +-
+ drivers/egl/gl_manager_embedded_angle.cpp     |  73 +++++
+ drivers/egl/gl_manager_embedded_angle.h       |  56 ++++
+ drivers/gl_context/SCsub                      |   7 +-
+ drivers/gles3/effects/copy_effects.cpp        |  11 +-
+ drivers/gles3/effects/cubemap_filter.cpp      |   4 +-
+ drivers/gles3/effects/glow.cpp                |   4 +-
+ drivers/gles3/effects/post_effects.cpp        |   4 +-
+ drivers/gles3/rasterizer_canvas_gles3.cpp     |  12 +-
+ drivers/gles3/rasterizer_gles3.cpp            |  26 +-
+ drivers/gles3/rasterizer_scene_gles3.cpp      |  16 +-
+ drivers/gles3/storage/light_storage.cpp       |   8 +-
+ drivers/gles3/storage/light_storage.h         |   5 +-
+ drivers/gles3/storage/mesh_storage.cpp        |   1 -
+ drivers/gles3/storage/particles_storage.cpp   |   8 +-
+ .../storage/render_scene_buffers_gles3.cpp    |  26 +-
+ drivers/gles3/storage/texture_storage.h       |   5 +-
+ drivers/gles3/storage/utilities.h             |  42 +++
+ servers/rendering/gl_manager.h                |  63 +++++
+ thirdparty/glad/egl.c                         |  69 ++++-
+ thirdparty/glad/gl.c                          |  24 +-
+ thirdparty/glad/glad/egl.h                    |   2 +
+ thirdparty/glad/glad/gl.h                     |   2 +
+ 24 files changed, 598 insertions(+), 155 deletions(-)
+ create mode 100644 drivers/egl/gl_manager_embedded_angle.cpp
+ create mode 100644 drivers/egl/gl_manager_embedded_angle.h
+ create mode 100644 servers/rendering/gl_manager.h
+
+diff --git a/drivers/egl/egl_manager.cpp b/drivers/egl/egl_manager.cpp
+index 18de771dedfb07f82bfc625fbfe102a331b45aad..66f259c75d8a90e5c534f651f726449f5a85e661 100644
+--- a/drivers/egl/egl_manager.cpp
++++ b/drivers/egl/egl_manager.cpp
+@@ -54,13 +54,8 @@
+ extern "C" EGLAPI void EGLAPIENTRY eglSetBlobCacheFuncsANDROID(EGLDisplay dpy, EGLSetBlobFuncANDROID set, EGLGetBlobFuncANDROID get);
+ extern "C" EGLAPI EGLDisplay EGLAPIENTRY eglGetPlatformDisplayEXT(EGLenum platform, void *native_display, const EGLint *attrib_list);
+ #undef KHRONOS_STATIC
+-
+ #endif // defined(EGL_STATIC)
+ 
+-#ifndef EGL_EXT_platform_base
+-#define GLAD_EGL_EXT_platform_base 0
+-#endif
+-
+ #ifdef WINDOWS_ENABLED
+ // Unofficial ANGLE extension: EGL_ANGLE_surface_orientation
+ #ifndef EGL_OPTIMAL_SURFACE_ORIENTATION_ANGLE
+@@ -71,6 +66,30 @@ extern "C" EGLAPI EGLDisplay EGLAPIENTRY eglGetPlatformDisplayEXT(EGLenum platfo
+ #endif
+ #endif
+ 
++static const char *getEGLErrorMessage(EGLint errorCode) {
++	switch (errorCode) {
++		case EGL_SUCCESS:
++			return "Success";
++		case EGL_NOT_INITIALIZED:
++			return "Not initialized";
++		case EGL_BAD_ALLOC:
++			return "Bad alloc";
++		case EGL_BAD_DISPLAY:
++			return "Bad display";
++		case EGL_BAD_PARAMETER:
++			return "Bad parameter";
++		case EGL_BAD_SURFACE:
++			return "Bad surface";
++		case EGL_BAD_NATIVE_WINDOW:
++			return "Bad native window";
++		case EGL_CONTEXT_LOST:
++			return "Context lost";
++		// Add more cases as needed
++		default:
++			return "Unknown error";
++	}
++}
++
+ // Creates and caches a GLDisplay. Returns -1 on error.
+ int EGLManager::_get_gldisplay_id(void *p_display) {
+ 	// Look for a cached GLDisplay.
+@@ -101,11 +120,15 @@ int EGLManager::_get_gldisplay_id(void *p_display) {
+ 		new_gldisplay.egl_display = eglGetPlatformDisplayEXT(_get_platform_extension_enum(), new_gldisplay.display, (attribs.size() > 0) ? attribs.ptr() : nullptr);
+ #endif // EGL_EXT_platform_base
+ 	} else {
+-		NativeDisplayType *native_display_type = (NativeDisplayType *)new_gldisplay.display;
+-		new_gldisplay.egl_display = eglGetDisplay(*native_display_type);
+-	}
++		EGLNativeDisplayType native_display_type = EGL_DEFAULT_DISPLAY;
+ 
+-	ERR_FAIL_COND_V(eglGetError() != EGL_SUCCESS, -1);
++		if (new_gldisplay.display != nullptr) {
++			native_display_type = *((EGLNativeDisplayType *)new_gldisplay.display);
++		}
++		new_gldisplay.egl_display = eglGetDisplay(native_display_type);
++	}
++	EGLint eglErr = eglGetError();
++	ERR_FAIL_COND_V_MSG(eglErr != EGL_SUCCESS, -1, vformat("Can't create an EGL display: %d", eglErr));
+ 
+ 	ERR_FAIL_COND_V_MSG(new_gldisplay.egl_display == EGL_NO_DISPLAY, -1, "Can't create an EGL display.");
+ 
+@@ -185,58 +208,124 @@ EGLsizeiANDROID EGLManager::_get_cache(const void *p_key, EGLsizeiANDROID p_key_
+ }
+ #endif
+ 
+-Error EGLManager::_gldisplay_create_context(GLDisplay &p_gldisplay) {
+-	EGLint attribs[] = {
+-		EGL_RENDERABLE_TYPE,
+-		EGL_OPENGL_BIT,
+-		EGL_RED_SIZE,
+-		1,
+-		EGL_BLUE_SIZE,
+-		1,
+-		EGL_GREEN_SIZE,
+-		1,
+-		EGL_DEPTH_SIZE,
+-		24,
+-		EGL_NONE,
+-	};
+-
+-	EGLint attribs_layered[] = {
+-		EGL_RENDERABLE_TYPE,
+-		EGL_OPENGL_BIT,
+-		EGL_RED_SIZE,
+-		8,
+-		EGL_BLUE_SIZE,
+-		8,
+-		EGL_GREEN_SIZE,
+-		8,
+-		EGL_ALPHA_SIZE,
+-		8,
+-		EGL_DEPTH_SIZE,
+-		24,
+-		EGL_NONE,
+-	};
+-
+-	EGLint config_count = 0;
+-
+-	// Try desktop GL.
+-	if (OS::get_singleton()->is_layered_allowed()) {
+-		eglChooseConfig(p_gldisplay.egl_display, attribs_layered, &p_gldisplay.egl_config, 1, &config_count);
+-	} else {
+-		eglChooseConfig(p_gldisplay.egl_display, attribs, &p_gldisplay.egl_config, 1, &config_count);
+-	}
+-	if (config_count == 0) {
+-		// Try GLES3.
+-		if (OS::get_singleton()->is_layered_allowed()) {
+-			attribs_layered[1] = EGL_OPENGL_ES3_BIT;
+-			eglChooseConfig(p_gldisplay.egl_display, attribs_layered, &p_gldisplay.egl_config, 1, &config_count);
+-		} else {
+-			attribs[1] = EGL_OPENGL_ES3_BIT;
+-			eglChooseConfig(p_gldisplay.egl_display, attribs, &p_gldisplay.egl_config, 1, &config_count);
++typedef struct EGLConfigRequirements {
++	EGLint red_size;
++	EGLint green_size;
++	EGLint blue_size;
++	EGLint alpha_size;
++	EGLint depth_size;
++	EGLint stencil_size;
++} EGLConfigRequirements;
++
++const EGLConfigRequirements config_reqs[] = {
++	{ 8, 8, 8, 8, 24, 0 },
++	{ 8, 8, 8, 8, 16, 0 },
++};
++
++EGLint config_attribs[] = {
++	EGL_RED_SIZE, 4,
++	EGL_GREEN_SIZE, 4,
++	EGL_BLUE_SIZE, 4,
++	EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
++	EGL_NONE
++};
++
++static EGLint findConfigAttrib(EGLDisplay p_display, EGLConfig p_config, int p_attribute, int p_default_value) {
++	EGLint value;
++	if (eglGetConfigAttrib(p_display, p_config, p_attribute, &value)) {
++		return value;
++	}
++	return p_default_value;
++}
++
++static int findMatchingConfig(EGLDisplay p_display, EGLConfigRequirements req, Vector<EGLConfig> configs) {
++	int result = -1;
++	for (EGLConfig cfg : configs) {
++		result++;
++
++		EGLint d = findConfigAttrib(p_display, cfg, EGL_DEPTH_SIZE, 0);
++		EGLint s = findConfigAttrib(p_display, cfg, EGL_STENCIL_SIZE, 0);
++
++		if (d < req.depth_size || s < req.stencil_size) {
++			continue;
++		}
++
++		EGLint r = findConfigAttrib(p_display, cfg, EGL_RED_SIZE, 0);
++		EGLint g = findConfigAttrib(p_display, cfg, EGL_GREEN_SIZE, 0);
++		EGLint b = findConfigAttrib(p_display, cfg, EGL_BLUE_SIZE, 0);
++		EGLint a = findConfigAttrib(p_display, cfg, EGL_ALPHA_SIZE, 0);
++
++		if (r == req.red_size && g == req.green_size && b == req.blue_size && a == req.alpha_size) {
++			return result;
+ 		}
+ 	}
++	return -1;
++}
++
++Error EGLManager::_gldisplay_create_context(GLDisplay &p_gldisplay) {
++	// EGLint attribs[] = {
++	// 	EGL_RED_SIZE,
++	// 	1,
++	// 	EGL_BLUE_SIZE,
++	// 	1,
++	// 	EGL_GREEN_SIZE,
++	// 	1,
++	// 	EGL_DEPTH_SIZE,
++	// 	24,
++	// 	EGL_NONE,
++	// };
++
++	// EGLint attribs_layered[] = {
++	// 	EGL_RED_SIZE,
++	// 	8,
++	// 	EGL_GREEN_SIZE,
++	// 	8,
++	// 	EGL_GREEN_SIZE,
++	// 	8,
++	// 	EGL_ALPHA_SIZE,
++	// 	8,
++	// 	EGL_DEPTH_SIZE,
++	// 	24,
++	// 	EGL_NONE,
++	// };
++
++	// EGLint config_count = 0;
++
++	// if (OS::get_singleton()->is_layered_allowed()) {
++	// 	eglChooseConfig(p_gldisplay.egl_display, attribs_layered, &p_gldisplay.egl_config, 1, &config_count);
++	// } else {
++	// 	eglChooseConfig(p_gldisplay.egl_display, attribs, &p_gldisplay.egl_config, 1, &config_count);
++	// }
++
++	{
++		EGLint numConfigs;
++		if (!eglChooseConfig(p_gldisplay.egl_display, config_attribs, nullptr, 0, &numConfigs)) {
++			int error = eglGetError();
++			ERR_FAIL_V_MSG(ERR_BUG, vformat("Unable to retrieve the count of matching configs: %d", error));
++		}
++		if (numConfigs < 1) {
++			ERR_FAIL_V_MSG(ERR_BUG, "No matching configs retrieved");
++		}
++
++		Vector<EGLConfig> configs;
++		configs.resize(numConfigs);
++		if (!eglChooseConfig(p_gldisplay.egl_display, config_attribs, configs.ptrw(), numConfigs, &numConfigs)) {
++			int error = eglGetError();
++			ERR_FAIL_V_MSG(ERR_BUG, vformat("Unable to retrieve the matching configs: %d", error));
++		}
+ 
+-	ERR_FAIL_COND_V(eglGetError() != EGL_SUCCESS, ERR_BUG);
+-	ERR_FAIL_COND_V(config_count == 0, ERR_UNCONFIGURED);
++		int matchingConfig = -1;
++		for (EGLConfigRequirements req : config_reqs) {
++			matchingConfig = findMatchingConfig(p_gldisplay.egl_display, req, configs);
++			if (matchingConfig >= 0) {
++				break;
++			}
++		}
++		if (matchingConfig < 0) {
++			ERR_FAIL_V_MSG(ERR_BUG, "Unable to find a matching configuration.");
++		}
++		p_gldisplay.egl_config = configs[matchingConfig];
++	}
+ 
+ 	Vector<EGLint> context_attribs = _get_platform_context_attribs();
+ 	p_gldisplay.egl_context = eglCreateContext(p_gldisplay.egl_display, p_gldisplay.egl_config, EGL_NO_CONTEXT, (context_attribs.size() > 0) ? context_attribs.ptr() : nullptr);
+@@ -269,6 +358,11 @@ int EGLManager::display_get_native_visual_id(void *p_display) {
+ 	return native_visual_id;
+ }
+ 
++Error EGLManager::window_create(DisplayServerEnums::WindowID p_window_id, void *p_native_id, int p_width, int p_height) {
++	ERR_FAIL_NULL_V_MSG(p_native_id, FAILED, "Invalid native surface");
++	return window_create(p_window_id, nullptr, p_native_id, p_width, p_height);
++}
++
+ Error EGLManager::window_create(DisplayServerEnums::WindowID p_window_id, void *p_display, void *p_native_window, int p_width, int p_height) {
+ 	int gldisplay_id = _get_gldisplay_id(p_display);
+ 	ERR_FAIL_COND_V(gldisplay_id < 0, ERR_CANT_CREATE);
+@@ -308,12 +402,13 @@ Error EGLManager::window_create(DisplayServerEnums::WindowID p_window_id, void *
+ 	if (GLAD_EGL_VERSION_1_5) {
+ 		glwindow.egl_surface = eglCreatePlatformWindowSurface(gldisplay.egl_display, gldisplay.egl_config, p_native_window, egl_attribs.ptr());
+ 	} else {
+-		EGLNativeWindowType *native_window_type = (EGLNativeWindowType *)p_native_window;
+-		glwindow.egl_surface = eglCreateWindowSurface(gldisplay.egl_display, gldisplay.egl_config, *native_window_type, nullptr);
++		EGLNativeWindowType native_window_type = (EGLNativeWindowType)p_native_window;
++		glwindow.egl_surface = eglCreateWindowSurface(gldisplay.egl_display, gldisplay.egl_config, native_window_type, nullptr);
+ 	}
+ 
+ 	if (glwindow.egl_surface == EGL_NO_SURFACE) {
+-		return ERR_CANT_CREATE;
++		EGLint error = eglGetError();
++		ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Unable to create window surface: 0x%x (%s)", error, getEGLErrorMessage(error)));
+ 	}
+ 
+ 	glwindow.initialized = true;
+@@ -486,9 +581,14 @@ Error EGLManager::initialize(void *p_native_display) {
+ 		tmp_display = eglGetPlatformDisplayEXT(_get_platform_extension_enum(), p_native_display, attribs.ptr());
+ #endif // EGL_EXT_platform_base
+ 	} else {
+-		WARN_PRINT("EGL: EGL_EXT_platform_base not found during init, using default platform.");
+-		EGLNativeDisplayType *native_display_type = (EGLNativeDisplayType *)p_native_display;
+-		tmp_display = eglGetDisplay(*native_display_type);
++		print_verbose("EGL: EGL_EXT_platform_base not found during init, using default platform.");
++
++		EGLNativeDisplayType native_display_type = EGL_DEFAULT_DISPLAY;
++
++		if (p_native_display != nullptr) {
++			native_display_type = *((EGLNativeDisplayType *)p_native_display);
++		}
++		tmp_display = eglGetDisplay(native_display_type);
+ 	}
+ 
+ 	if (tmp_display == EGL_NO_DISPLAY) {
+@@ -556,18 +656,31 @@ EGLManager::EGLManager() {
+ 
+ EGLManager::~EGLManager() {
+ 	for (unsigned int i = 0; i < windows.size(); i++) {
+-		window_destroy(i);
+-	}
+-	windows.reset();
++		GLWindow &glwindow = windows[i];
++
++		if (!glwindow.initialized) {
++			continue;
++		}
++
++		glwindow.initialized = false;
+ 
++		if (glwindow.gldisplay_id >= 0 && glwindow.gldisplay_id < (int)displays.size()) {
++			GLDisplay &gldisplay = displays[glwindow.gldisplay_id];
++			eglMakeCurrent(gldisplay.egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++			if (glwindow.egl_surface != EGL_NO_SURFACE) {
++				eglDestroySurface(gldisplay.egl_display, glwindow.egl_surface);
++				glwindow.egl_surface = nullptr;
++			}
++		}
++	}
+ 	for (unsigned int i = 0; i < displays.size(); i++) {
+-		eglDestroyContext(displays[i].egl_display, displays[i].egl_context);
+-		eglTerminate(displays[i].egl_display);
++		GLDisplay disp = displays[i];
++		eglMakeCurrent(disp.egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++		if (disp.egl_context) {
++			eglDestroyContext(disp.egl_display, disp.egl_context);
++		}
++		eglTerminate(disp.egl_display);
+ 	}
+-#if defined(ANDROID_ENABLED) && defined(GLAD_ENABLED) && !defined(EGL_STATIC)
+-	gladLoaderUnloadEGL();
+-#endif
+-
+ 	windows.reset();
+ 	displays.reset();
+ 	current_window = nullptr;
+diff --git a/drivers/egl/egl_manager.h b/drivers/egl/egl_manager.h
+index 706df223f7ca8105a08666377b68cf8287d7c026..982c80911e70be8d5b2a7f2c75583cb35be032de 100644
+--- a/drivers/egl/egl_manager.h
++++ b/drivers/egl/egl_manager.h
+@@ -34,10 +34,11 @@
+ 
+ #include "core/templates/local_vector.h"
+ #include "servers/display/display_server_enums.h"
++#include "servers/rendering/gl_manager.h"
+ 
+ #include <platform_egl.h>
+ 
+-class EGLManager {
++class EGLManager : public GLManager {
+ private:
+ 	// An EGL-side representation of a display with its own rendering
+ 	// context.
+@@ -93,24 +94,31 @@ private:
+ public:
+ 	int display_get_native_visual_id(void *p_display);
+ 
+-	Error open_display(void *p_display);
++	Error open_display(void *p_display) override;
+ 	Error window_create(DisplayServerEnums::WindowID p_window_id, void *p_display, void *p_native_window, int p_width, int p_height);
++	Error window_create(DisplayServerEnums::WindowID p_window_id, void *p_native_id, int p_width, int p_height) override;
+ 
+-	void window_destroy(DisplayServerEnums::WindowID p_window_id);
++	void window_resize(DisplayServerEnums::WindowID p_window_id, int p_width, int p_height) override {}
++	void window_destroy(DisplayServerEnums::WindowID p_window_id) override;
+ 
+-	void release_current();
+-	void swap_buffers();
++	int window_get_render_target(DisplayServerEnums::WindowID p_window_id) const override { return 0; }
++	int window_get_color_texture(DisplayServerEnums::WindowID p_id) const override { return 0; }
++	Size2i window_get_size(DisplayServerEnums::WindowID p_window_id) const override { return Size2i(); }
+ 
+-	void window_make_current(DisplayServerEnums::WindowID p_window_id);
++	void release_current() override;
++	void swap_buffers() override;
+ 
+-	void set_use_vsync(bool p_use);
+-	bool is_using_vsync() const;
++	void window_make_current(DisplayServerEnums::WindowID p_window_id) override;
++
++	void set_use_vsync(bool p_use) override;
++	bool is_using_vsync() const override;
++	bool validate_driver() const override { return true; }
+ 
+ 	EGLContext get_context(DisplayServerEnums::WindowID p_window_id);
+ 	EGLDisplay get_display(DisplayServerEnums::WindowID p_window_id);
+ 	EGLConfig get_config(DisplayServerEnums::WindowID p_window_id);
+ 
+-	Error initialize(void *p_native_display = nullptr);
++	Error initialize(void *p_native_display = nullptr) override;
+ 
+ 	EGLManager();
+ 	virtual ~EGLManager();
+diff --git a/drivers/egl/gl_manager_embedded_angle.cpp b/drivers/egl/gl_manager_embedded_angle.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..daaa05e175083eb24a37c7203a17891b040630ce
+--- /dev/null
++++ b/drivers/egl/gl_manager_embedded_angle.cpp
+@@ -0,0 +1,73 @@
++/**************************************************************************/
++/*  gl_manager_embedded_angle.cpp                                         */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "gl_manager_embedded_angle.h"
++
++#if defined(GLES3_ENABLED) && defined(ANGLE_ENABLED)
++
++#include <EGL/eglext_angle.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++const char *GLManagerANGLE_Embedded::_get_platform_extension_name() const {
++	return "EGL_ANGLE_platform_angle";
++}
++
++EGLenum GLManagerANGLE_Embedded::_get_platform_extension_enum() const {
++	return EGL_PLATFORM_ANGLE_ANGLE;
++}
++
++Vector<EGLAttrib> GLManagerANGLE_Embedded::_get_platform_display_attributes() const {
++	Vector<EGLAttrib> ret;
++	ret.push_back(EGL_PLATFORM_ANGLE_TYPE_ANGLE);
++#if defined(IOS_ENABLED) || defined(MACOS_ENABLED)
++	ret.push_back(EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE);
++#else
++	ret.push_back(EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE);
++#endif
++	ret.push_back(EGL_NONE);
++
++	return ret;
++}
++
++EGLenum GLManagerANGLE_Embedded::_get_platform_api_enum() const {
++	return EGL_OPENGL_ES_API;
++}
++
++Vector<EGLint> GLManagerANGLE_Embedded::_get_platform_context_attribs() const {
++	Vector<EGLint> ret;
++	ret.push_back(EGL_CONTEXT_CLIENT_VERSION);
++	ret.push_back(3);
++	ret.push_back(EGL_NONE);
++
++	return ret;
++}
++
++#endif // GLES3_ENABLED
+diff --git a/drivers/egl/gl_manager_embedded_angle.h b/drivers/egl/gl_manager_embedded_angle.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..289e1a2a4f942184eb5977f19655568b9034eee3
+--- /dev/null
++++ b/drivers/egl/gl_manager_embedded_angle.h
+@@ -0,0 +1,56 @@
++/**************************************************************************/
++/*  gl_manager_embedded_angle.h                                           */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#if defined(GLES3_ENABLED) && defined(ANGLE_ENABLED)
++
++#include "core/error/error_list.h"
++#include "core/os/os.h"
++#include "core/templates/local_vector.h"
++#include "drivers/egl/egl_manager.h"
++#include "servers/display/display_server.h"
++
++class GLManagerANGLE_Embedded : public EGLManager {
++private:
++	virtual const char *_get_platform_extension_name() const override;
++	virtual EGLenum _get_platform_extension_enum() const override;
++	virtual EGLenum _get_platform_api_enum() const override;
++	virtual Vector<EGLAttrib> _get_platform_display_attributes() const override;
++	virtual Vector<EGLint> _get_platform_context_attribs() const override;
++
++public:
++	void window_resize(DisplayServerEnums::WindowID p_window_id, int p_width, int p_height) override {}
++
++	GLManagerANGLE_Embedded() {}
++	~GLManagerANGLE_Embedded() {}
++};
++
++#endif // GLES3_ENABLED
+diff --git a/drivers/gl_context/SCsub b/drivers/gl_context/SCsub
+index 6b81ede0629f4755e8c69ac9d673c6ec8111e923..3a0eb8f04a4d4df89618b172488931a8b67d6df2 100644
+--- a/drivers/gl_context/SCsub
++++ b/drivers/gl_context/SCsub
+@@ -3,10 +3,13 @@ from misc.utility.scons_hints import *
+ 
+ Import("env")
+ 
+-if env["platform"] in ["macos", "windows", "linuxbsd", "android"] or env["angle_libs"] != "":
++if env["platform"] in ["macos", "windows", "linuxbsd"] or env["angle_libs"] != "":
+     # Thirdparty source files
+     thirdparty_dir = "#thirdparty/glad/"
+-    thirdparty_sources = ["gl.c"]
++    thirdparty_sources = ["gl.c", "egl.c"]
++
++    #    if not env.get("angle_libs"):
++    #        thirdparty_sources += ["egl.c"]
+ 
+     env.Prepend(CPPPATH=[thirdparty_dir])
+ 
+diff --git a/drivers/gles3/effects/copy_effects.cpp b/drivers/gles3/effects/copy_effects.cpp
+index 398c4f374ec0322a319be5aa2e0339d1543e6eff..7297d398d91e7e2635101f7fe949ea00394a21fd 100644
+--- a/drivers/gles3/effects/copy_effects.cpp
++++ b/drivers/gles3/effects/copy_effects.cpp
+@@ -33,6 +33,7 @@
+ #ifdef GLES3_ENABLED
+ 
+ #include "drivers/gles3/storage/texture_storage.h"
++#include "drivers/gles3/storage/utilities.h"
+ 
+ using namespace GLES3;
+ 
+@@ -227,6 +228,8 @@ void CopyEffects::copy_cube_to_panorama(float p_mip_level) {
+ // Intended for efficiently mipmapping textures.
+ void CopyEffects::bilinear_blur(GLuint p_source_texture, int p_mipmap_count, const Rect2i &p_region) {
+ 	GLuint framebuffers[2];
++	FramebufferBinding read_binding(GL_READ_FRAMEBUFFER);
++	FramebufferBinding draw_binding(GL_DRAW_FRAMEBUFFER);
+ 	glGenFramebuffers(2, framebuffers);
+ 	glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[0]);
+ 	glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p_source_texture, 0);
+@@ -244,8 +247,8 @@ void CopyEffects::bilinear_blur(GLuint p_source_texture, int p_mipmap_count, con
+ 		glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[i % 2]);
+ 		source_region = dest_region;
+ 	}
+-	glBindFramebuffer(GL_READ_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++	read_binding.reset();
++	draw_binding.reset();
+ 	glDeleteFramebuffers(2, framebuffers);
+ }
+ 
+@@ -253,7 +256,7 @@ void CopyEffects::bilinear_blur(GLuint p_source_texture, int p_mipmap_count, con
+ void CopyEffects::gaussian_blur(GLuint p_source_texture, int p_mipmap_count, const Rect2i &p_region, const Size2i &p_size) {
+ 	GLuint framebuffer;
+ 	glGenFramebuffers(1, &framebuffer);
+-	glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
++	FramebufferBinding binding(GL_FRAMEBUFFER, framebuffer);
+ 
+ 	glActiveTexture(GL_TEXTURE0);
+ 	glBindTexture(GL_TEXTURE_2D, p_source_texture);
+@@ -310,7 +313,7 @@ void CopyEffects::gaussian_blur(GLuint p_source_texture, int p_mipmap_count, con
+ 		source_region = dest_region;
+ 		normalized_source_region = normalized_dest_region;
+ 	}
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++	binding.reset();
+ 	glDeleteFramebuffers(1, &framebuffer);
+ 
+ 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+diff --git a/drivers/gles3/effects/cubemap_filter.cpp b/drivers/gles3/effects/cubemap_filter.cpp
+index 9ca591db2b51464e8f082866df3e6fb29a23fc94..48221d9834b1be790f096c00264a3477c1796d12 100644
+--- a/drivers/gles3/effects/cubemap_filter.cpp
++++ b/drivers/gles3/effects/cubemap_filter.cpp
+@@ -34,6 +34,7 @@
+ 
+ #include "core/config/project_settings.h"
+ #include "drivers/gles3/storage/texture_storage.h"
++#include "drivers/gles3/storage/utilities.h"
+ 
+ using namespace GLES3;
+ 
+@@ -129,7 +130,7 @@ Vector2 hammersley(uint32_t i, uint32_t N) {
+ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_mipmap_count, int p_layer) {
+ 	glActiveTexture(GL_TEXTURE0);
+ 	glBindTexture(GL_TEXTURE_CUBE_MAP, p_source_cubemap);
+-	glBindFramebuffer(GL_FRAMEBUFFER, p_dest_framebuffer);
++	FramebufferBinding binding(GL_FRAMEBUFFER, p_dest_framebuffer);
+ 
+ 	CubemapFilterShaderGLES3::ShaderVariant mode = CubemapFilterShaderGLES3::MODE_DEFAULT;
+ 
+@@ -207,7 +208,6 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
+ 		glDrawArrays(GL_TRIANGLES, 0, 3);
+ 	}
+ 	glBindVertexArray(0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ #endif // GLES3_ENABLED
+diff --git a/drivers/gles3/effects/glow.cpp b/drivers/gles3/effects/glow.cpp
+index b30f1447ecf13e7d88e5c1815d9a1b592e162a82..c69ce472aaea3c0846f897d5346bb67e2cf66a2a 100644
+--- a/drivers/gles3/effects/glow.cpp
++++ b/drivers/gles3/effects/glow.cpp
+@@ -33,6 +33,7 @@
+ #ifdef GLES3_ENABLED
+ 
+ #include "drivers/gles3/storage/texture_storage.h"
++#include "drivers/gles3/storage/utilities.h"
+ 
+ using namespace GLES3;
+ 
+@@ -98,6 +99,8 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level
+ 	glDisable(GL_DEPTH_TEST);
+ 	glDepthMask(GL_FALSE);
+ 
++	FramebufferBinding binding(GL_FRAMEBUFFER);
++
+ 	// Start with our filter pass
+ 	{
+ 		glBindFramebuffer(GL_FRAMEBUFFER, p_glow_buffers[0].fbo);
+@@ -168,7 +171,6 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level
+ 	glDepthMask(GL_TRUE);
+ 	glUseProgram(0);
+ 	glBindTexture(GL_TEXTURE_2D, 0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ #endif // GLES3_ENABLED
+diff --git a/drivers/gles3/effects/post_effects.cpp b/drivers/gles3/effects/post_effects.cpp
+index 1f53c2dd5a3f56441d29bcdf60513a841414f251..bb56ff490c613821031f0146fcb5250e965a75bf 100644
+--- a/drivers/gles3/effects/post_effects.cpp
++++ b/drivers/gles3/effects/post_effects.cpp
+@@ -33,6 +33,7 @@
+ #ifdef GLES3_ENABLED
+ 
+ #include "drivers/gles3/storage/texture_storage.h"
++#include "drivers/gles3/storage/utilities.h"
+ 
+ using namespace GLES3;
+ 
+@@ -97,7 +98,7 @@ void PostEffects::post_copy(
+ 	glDepthMask(GL_FALSE);
+ 	glDisable(GL_BLEND);
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, p_dest_framebuffer);
++	FramebufferBinding binding(GL_FRAMEBUFFER, p_dest_framebuffer);
+ 	glViewport(0, 0, p_dest_size.x, p_dest_size.y);
+ 
+ 	PostShaderGLES3::ShaderVariant mode = PostShaderGLES3::MODE_DEFAULT;
+@@ -185,7 +186,6 @@ void PostEffects::post_copy(
+ 	glEnable(GL_DEPTH_TEST);
+ 	glDepthMask(GL_TRUE);
+ 	glUseProgram(0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ #endif // GLES3_ENABLED
+diff --git a/drivers/gles3/rasterizer_canvas_gles3.cpp b/drivers/gles3/rasterizer_canvas_gles3.cpp
+index a1e0a1fa2b63e15320ad0bcf253f93feb3e7c473..e668f9b742385b660d288b6ad4f3b29181b8435b 100644
+--- a/drivers/gles3/rasterizer_canvas_gles3.cpp
++++ b/drivers/gles3/rasterizer_canvas_gles3.cpp
+@@ -1648,7 +1648,7 @@ void RasterizerCanvasGLES3::light_update_shadow(RID p_rid, int p_shadow_index, c
+ 	cl->shadow.z_far = p_far;
+ 	cl->shadow.y_offset = float(p_shadow_index * 2 + 1) / float(data.max_lights_per_render * 2);
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, state.shadow_fb);
++	FramebufferBinding binding(GL_FRAMEBUFFER, state.shadow_fb);
+ 	glViewport(0, p_shadow_index * 2, state.shadow_texture_size, 2);
+ 
+ 	glDepthMask(GL_TRUE);
+@@ -1746,7 +1746,6 @@ void RasterizerCanvasGLES3::light_update_shadow(RID p_rid, int p_shadow_index, c
+ 	}
+ 
+ 	glBindVertexArray(0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 	glDepthMask(GL_FALSE);
+ 	glDisable(GL_DEPTH_TEST);
+ 	glDisable(GL_SCISSOR_TEST);
+@@ -1781,7 +1780,7 @@ void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_sha
+ 
+ 	to_light_xform.invert();
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, state.shadow_fb);
++	FramebufferBinding binding(GL_FRAMEBUFFER, state.shadow_fb);
+ 	glViewport(0, p_shadow_index * 2, state.shadow_texture_size, 2);
+ 
+ 	glDepthMask(GL_TRUE);
+@@ -1854,7 +1853,6 @@ void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_sha
+ 	cl->shadow.directional_xform = to_shadow * to_light_xform;
+ 
+ 	glBindVertexArray(0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 	glDepthMask(GL_FALSE);
+ 	glDisable(GL_DEPTH_TEST);
+ 	glDisable(GL_SCISSOR_TEST);
+@@ -1868,7 +1866,7 @@ void RasterizerCanvasGLES3::_update_shadow_atlas() {
+ 		glActiveTexture(GL_TEXTURE0);
+ 
+ 		glGenFramebuffers(1, &state.shadow_fb);
+-		glBindFramebuffer(GL_FRAMEBUFFER, state.shadow_fb);
++		FramebufferBinding binding(GL_FRAMEBUFFER, state.shadow_fb);
+ 
+ 		glGenRenderbuffers(1, &state.shadow_depth_buffer);
+ 		glBindRenderbuffer(GL_RENDERBUFFER, state.shadow_depth_buffer);
+@@ -1902,7 +1900,6 @@ void RasterizerCanvasGLES3::_update_shadow_atlas() {
+ 			WARN_PRINT("Could not create CanvasItem shadow atlas, status: " + GLES3::TextureStorage::get_singleton()->get_framebuffer_error(status));
+ 		}
+ 		GLES3::Utilities::get_singleton()->texture_allocated_data(state.shadow_texture, state.shadow_texture_size * data.max_lights_per_render * 2 * 4, "2D shadow atlas texture");
+-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 	}
+ }
+ 
+@@ -1924,7 +1921,7 @@ void RasterizerCanvasGLES3::render_sdf(RID p_render_target, LightOccluderInstanc
+ 
+ 	to_clip = to_clip * to_sdf.affine_inverse();
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, fb);
++	FramebufferBinding binding(GL_FRAMEBUFFER, fb);
+ 	glViewport(0, 0, rect.size.width, rect.size.height);
+ 
+ 	glDepthMask(GL_FALSE);
+@@ -1968,7 +1965,6 @@ void RasterizerCanvasGLES3::render_sdf(RID p_render_target, LightOccluderInstanc
+ 
+ 	texture_storage->render_target_sdf_process(p_render_target); //done rendering, process it
+ 	glBindVertexArray(0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ RID RasterizerCanvasGLES3::occluder_polygon_create() {
+diff --git a/drivers/gles3/rasterizer_gles3.cpp b/drivers/gles3/rasterizer_gles3.cpp
+index 41e5c13212093b24c019fe44abbed2973de18ee3..5d39dfddbaddc791c5a1103b98524a8f01ea532a 100644
+--- a/drivers/gles3/rasterizer_gles3.cpp
++++ b/drivers/gles3/rasterizer_gles3.cpp
+@@ -38,6 +38,7 @@
+ #include "core/io/image.h"
+ #include "core/os/os.h"
+ #include "drivers/gles3/rasterizer_util_gles3.h"
++#include "drivers/gles3/storage/utilities.h"
+ #include "servers/display/display_server.h"
+ #include "servers/rendering/rendering_server.h"
+ #include "servers/rendering/rendering_server_types.h"
+@@ -298,7 +299,23 @@ RasterizerGLES3::RasterizerGLES3() {
+ 			glad_loaded = true;
+ 		}
+ 	} else {
+-		if (has_egl && !glad_loaded && gladLoadGLES2((GLADloadfunc)&_egl_load_function_wrapper)) {
++		if (has_egl && !glad_loaded) {
++			int version = gladLoadGLES2((GLADloadfunc)&_egl_load_function_wrapper);
++			if (version <= 0) {
++				if (version == -1) {
++					CRASH_NOW_MSG("Could not load glGetString");
++				}
++				if (version == -2) {
++					CRASH_NOW_MSG("glGetString(GL_VERSION) returns NULL");
++				}
++				if (version == -3) {
++					CRASH_NOW_MSG("Could not load GLES extensions");
++				}
++				if (version == 0) {
++					CRASH_NOW_MSG("Could not parse GL_VERSION string");
++				}
++				CRASH_NOW_MSG(vformat("gladLoadGLES2: Unknown error: %d", version));
++			}
+ 			glad_loaded = true;
+ 		}
+ 	}
+@@ -316,10 +333,9 @@ RasterizerGLES3::RasterizerGLES3() {
+ #endif
+ 	}
+ 
+-	// FIXME this is an early return from a constructor.  Any other code using this instance will crash or the finalizer will crash, because none of
+-	// the members of this instance are initialized, so this just makes debugging harder.  It should either crash here intentionally,
+-	// or we need to actually test for this situation before constructing this.
+-	ERR_FAIL_COND_MSG(!glad_loaded, "Error initializing GLAD.");
++	if (!glad_loaded) {
++		CRASH_NOW_MSG("Error initializing GLAD.");
++	}
+ #endif // GLAD_ENABLED
+ 
+ #ifdef GL_DEBUG_CALLBACK
+diff --git a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
+index 1f6c57439f907e4727452a18a3c156de753c72b6..d5cc63b01cbe13ae6ed90895f71407730f0973e7 100644
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -1109,7 +1109,7 @@ Ref<Image> RasterizerSceneGLES3::sky_bake_panorama(RID p_sky, float p_energy, bo
+ 
+ 	GLuint rad_fbo = 0;
+ 	glGenFramebuffers(1, &rad_fbo);
+-	glBindFramebuffer(GL_FRAMEBUFFER, rad_fbo);
++	FramebufferBinding binding(GL_FRAMEBUFFER, rad_fbo);
+ 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rad_tex, 0);
+ 	glActiveTexture(GL_TEXTURE0);
+ 	glBindTexture(GL_TEXTURE_CUBE_MAP, sky->radiance);
+@@ -1120,7 +1120,7 @@ Ref<Image> RasterizerSceneGLES3::sky_bake_panorama(RID p_sky, float p_energy, bo
+ 
+ 	copy_effects->copy_cube_to_panorama(p_bake_irradiance ? float(sky->mipmap_count) : 0.0);
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++	binding.reset();
+ 	glDeleteFramebuffers(1, &rad_fbo);
+ 	// Create a dummy texture so we can use texture_2d_get.
+ 	RID tex_rid = GLES3::TextureStorage::get_singleton()->texture_allocate();
+@@ -2398,7 +2398,7 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas,
+ 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, PASS_MODE_SHADOW);
+ 	render_list[RENDER_LIST_SECONDARY].sort_by_key();
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, shadow_fb);
++	FramebufferBinding binding(GL_FRAMEBUFFER, shadow_fb);
+ 	glViewport(atlas_rect.position.x, atlas_rect.position.y, atlas_rect.size.x, atlas_rect.size.y);
+ 
+ 	_bind_global_shader_parameters();
+@@ -2436,7 +2436,6 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas,
+ 	scene_state.enable_gl_depth_draw(true);
+ 	glDisable(GL_CULL_FACE);
+ 	scene_state.cull_mode = RSE::CULL_MODE_DISABLED;
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_buffers, const CameraData *p_camera_data, const CameraData *p_prev_camera_data, const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const PagedArray<RID> &p_reflection_probes, const PagedArray<RID> &p_voxel_gi_instances, const PagedArray<RID> &p_decals, const PagedArray<RID> &p_lightmaps, const PagedArray<RID> &p_fog_volumes, RID p_environment, RID p_camera_attributes, RID p_compositor, RID p_shadow_atlas, RID p_occluder_debug_tex, RID p_reflection_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, const RenderShadowData *p_render_shadows, int p_render_shadow_count, const RenderSDFGIData *p_render_sdfgi_regions, int p_render_sdfgi_region_count, float p_window_output_max_value, const RenderSDFGIUpdateData *p_sdfgi_update_data, RenderingServerTypes::RenderInfo *r_render_info) {
+@@ -4219,7 +4218,7 @@ void RasterizerSceneGLES3::render_particle_collider_heightfield(RID p_collider,
+ 
+ 	RENDER_TIMESTAMP("Render Collider Heightfield");
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, fb);
++	FramebufferBinding binding(GL_FRAMEBUFFER, fb);
+ 	glViewport(0, 0, fb_size.width, fb_size.height);
+ 
+ 	_bind_global_shader_parameters();
+@@ -4241,7 +4240,6 @@ void RasterizerSceneGLES3::render_particle_collider_heightfield(RID p_collider,
+ 	_render_list_template<PASS_MODE_SHADOW>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_SECONDARY].elements.size());
+ 
+ 	glColorMask(1, 1, 1, 1);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ void RasterizerSceneGLES3::_render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, GLuint p_framebuffer, const Rect2i &p_region) {
+@@ -4262,7 +4260,7 @@ void RasterizerSceneGLES3::_render_uv2(const PagedArray<RenderGeometryInstance *
+ 	RENDER_TIMESTAMP("Render 3D Material");
+ 
+ 	{
+-		glBindFramebuffer(GL_FRAMEBUFFER, p_framebuffer);
++		FramebufferBinding binding(GL_FRAMEBUFFER, p_framebuffer);
+ 		glViewport(p_region.position.x, p_region.position.y, p_region.size.x, p_region.size.y);
+ 
+ 		_bind_global_shader_parameters();
+@@ -4322,7 +4320,6 @@ void RasterizerSceneGLES3::_render_uv2(const PagedArray<RenderGeometryInstance *
+ 
+ 		GLuint db = GL_COLOR_ATTACHMENT0;
+ 		glDrawBuffers(1, &db);
+-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 	}
+ }
+ 
+@@ -4419,14 +4416,13 @@ void RasterizerSceneGLES3::_render_buffers_debug_draw(Ref<RenderSceneBuffersGLES
+ 			}
+ 
+ 			// Set back to FBO
+-			glBindFramebuffer(GL_FRAMEBUFFER, p_fbo);
++			FramebufferBinding binding(GL_FRAMEBUFFER, p_fbo);
+ 			Size2i size = p_render_buffers->get_internal_size();
+ 			glViewport(0, 0, size.width, size.height);
+ 			glBindTexture(GL_TEXTURE_2D, shadow_atlas_texture);
+ 
+ 			copy_effects->copy_to_rect(Rect2(Vector2(), Vector2(0.5, 0.5)));
+ 			glBindTexture(GL_TEXTURE_2D, 0);
+-			glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 		}
+ 	}
+ 	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_DIRECTIONAL_SHADOW_ATLAS) {
+diff --git a/drivers/gles3/storage/light_storage.cpp b/drivers/gles3/storage/light_storage.cpp
+index 5da9dffd051e890a6eb58e6ae0abcc87101100b8..9041da9ed9b0564110be8fdf0a52ae99b12c4b3b 100644
+--- a/drivers/gles3/storage/light_storage.cpp
++++ b/drivers/gles3/storage/light_storage.cpp
+@@ -890,6 +890,8 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
+ 
+ 		glActiveTexture(GL_TEXTURE0);
+ 
++		FramebufferBinding binding(GL_FRAMEBUFFER);
++
+ 		{
+ 			// We create one set of 6 layers for depth, we can reuse this when rendering.
+ 			glGenTextures(1, &atlas->depth);
+@@ -1001,7 +1003,6 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
+ 			}
+ 		}
+ 
+-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+ 		glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+ 	}
+@@ -1588,7 +1589,7 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
+ 		if (sc > (int)shadow_atlas->quadrants[qidx].textures.size()) {
+ 			GLuint fbo_id = 0;
+ 			glGenFramebuffers(1, &fbo_id);
+-			glBindFramebuffer(GL_FRAMEBUFFER, fbo_id);
++			FramebufferBinding binding(GL_FRAMEBUFFER, fbo_id);
+ 
+ 			GLuint texture_id = 0;
+ 			glGenTextures(1, &texture_id);
+@@ -1641,7 +1642,6 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
+ 
+ 				glBindTexture(GL_TEXTURE_2D, 0);
+ 			}
+-			glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 
+ 			r_quadrant = qidx;
+ 			r_shadow = shadow_atlas->quadrants[qidx].textures.size();
+@@ -1711,6 +1711,7 @@ void LightStorage::shadow_atlas_update(RID p_atlas) {
+ 
+ // Create if necessary and clear.
+ void LightStorage::update_directional_shadow_atlas() {
++	FramebufferBinding binding(GL_FRAMEBUFFER);
+ 	if (directional_shadow.depth == 0 && directional_shadow.size > 0) {
+ 		glGenFramebuffers(1, &directional_shadow.fbo);
+ 		glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
+@@ -1741,7 +1742,6 @@ void LightStorage::update_directional_shadow_atlas() {
+ 	glClear(GL_DEPTH_BUFFER_BIT);
+ 
+ 	glBindTexture(GL_TEXTURE_2D, 0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits) {
+diff --git a/drivers/gles3/storage/light_storage.h b/drivers/gles3/storage/light_storage.h
+index 761cd424428d5df0398ce560759405010022713d..f63af58a51c000c4bd1708b90dab1700ebbd032f 100644
+--- a/drivers/gles3/storage/light_storage.h
++++ b/drivers/gles3/storage/light_storage.h
+@@ -35,6 +35,7 @@
+ #include "core/templates/local_vector.h"
+ #include "core/templates/rid_owner.h"
+ #include "drivers/gles3/storage/texture_storage.h"
++#include "drivers/gles3/storage/utilities.h"
+ #include "servers/rendering/storage/light_storage.h"
+ #include "servers/rendering/storage/utilities.h"
+ 
+@@ -803,7 +804,7 @@ public:
+ 			return atlas->debug_fbo;
+ 		}
+ 		glGenFramebuffers(1, &atlas->debug_fbo);
+-		glBindFramebuffer(GL_FRAMEBUFFER, atlas->debug_fbo);
++		FramebufferBinding binding(GL_FRAMEBUFFER, atlas->debug_fbo);
+ 
+ 		if (atlas->debug_texture == 0) {
+ 			atlas->debug_texture = shadow_atlas_get_debug_texture(p_atlas);
+@@ -814,8 +815,6 @@ public:
+ 
+ 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, atlas->debug_texture, 0);
+ 
+-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+-
+ 		return atlas->debug_fbo;
+ 	}
+ 
+diff --git a/drivers/gles3/storage/mesh_storage.cpp b/drivers/gles3/storage/mesh_storage.cpp
+index e61e4215002a7b05947f4a40534a4c41bdb8b38d..ef75b80d051c9273db1651556c5b1039f8c8e589 100644
+--- a/drivers/gles3/storage/mesh_storage.cpp
++++ b/drivers/gles3/storage/mesh_storage.cpp
+@@ -1355,7 +1355,6 @@ void MeshStorage::update_mesh_instances() {
+ 	}
+ 
+ 	glEnable(GL_RASTERIZER_DISCARD);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 	// Process skeletons and blend shapes using transform feedback
+ 	while (dirty_mesh_instance_arrays.first()) {
+ 		MeshInstance *mi = dirty_mesh_instance_arrays.first()->self();
+diff --git a/drivers/gles3/storage/particles_storage.cpp b/drivers/gles3/storage/particles_storage.cpp
+index f43d878d70353635c81805c693bdaa62faa8dc8a..654a08016bc4714db7d31f2d291c4a9cd2fd76d9 100644
+--- a/drivers/gles3/storage/particles_storage.cpp
++++ b/drivers/gles3/storage/particles_storage.cpp
+@@ -807,6 +807,8 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
+ 	Particles *particles = particles_owner.get_or_null(p_particles);
+ 	ERR_FAIL_NULL(particles);
+ 
++	FramebufferBinding binding(GL_FRAMEBUFFER);
++
+ 	if (particles->draw_order != RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->transform_align != RSE::PARTICLES_TRANSFORM_ALIGN_Z_BILLBOARD && particles->transform_align != RSE::PARTICLES_TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY && particles->transform_align != RSE::PARTICLES_TRANSFORM_ALIGN_LOCAL_BILLBOARD) {
+ 		return;
+ 	}
+@@ -849,7 +851,7 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
+ 	}
+ 
+ 	glEnable(GL_RASTERIZER_DISCARD);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++	binding.reset();
+ 	_particles_update_instance_buffer(particles, axis, p_up_axis);
+ 	glDisable(GL_RASTERIZER_DISCARD);
+ }
+@@ -1042,7 +1044,6 @@ void ParticlesStorage::update_particles() {
+ 
+ 	RENDER_TIMESTAMP("Update GPUParticles");
+ 	glEnable(GL_RASTERIZER_DISCARD);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 
+ 	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 2);
+ 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
+@@ -1325,7 +1326,7 @@ GLuint ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_p
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+ 
+ 		glGenFramebuffers(1, &particles_collision->heightfield_fb);
+-		glBindFramebuffer(GL_FRAMEBUFFER, particles_collision->heightfield_fb);
++		FramebufferBinding binding(GL_FRAMEBUFFER, particles_collision->heightfield_fb);
+ 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, particles_collision->heightfield_texture, 0);
+ #ifdef DEBUG_ENABLED
+ 		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+@@ -1338,7 +1339,6 @@ GLuint ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_p
+ 		particles_collision->heightfield_fb_size = size;
+ 
+ 		glBindTexture(GL_TEXTURE_2D, 0);
+-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 	}
+ 
+ 	return particles_collision->heightfield_fb;
+diff --git a/drivers/gles3/storage/render_scene_buffers_gles3.cpp b/drivers/gles3/storage/render_scene_buffers_gles3.cpp
+index 4be73c537bbf497c290ad3cb09e5c27634d6bfff..de3f602d6fa27591c16766343b3ee23cf811e8c2 100644
+--- a/drivers/gles3/storage/render_scene_buffers_gles3.cpp
++++ b/drivers/gles3/storage/render_scene_buffers_gles3.cpp
+@@ -99,7 +99,7 @@ GLuint RenderSceneBuffersGLES3::_rt_get_cached_fbo(GLuint p_color, GLuint p_dept
+ 	new_fbo.depth = p_depth;
+ 
+ 	glGenFramebuffers(1, &new_fbo.fbo);
+-	glBindFramebuffer(GL_FRAMEBUFFER, new_fbo.fbo);
++	FramebufferBinding binding(GL_FRAMEBUFFER, new_fbo.fbo);
+ 
+ 	_rt_attach_textures(p_color, p_depth, p_samples, p_view_count, p_depth_has_stencil);
+ 
+@@ -114,8 +114,6 @@ GLuint RenderSceneBuffersGLES3::_rt_get_cached_fbo(GLuint p_color, GLuint p_dept
+ 		// cache it!
+ 		msaa3d.cached_fbos.push_back(new_fbo);
+ 	}
+-
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ #endif
+ 
+ 	return new_fbo.fbo;
+@@ -248,7 +246,7 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
+ 		// Create our internal 3D FBO.
+ 		// Note that if MSAA is used and our rt_msaa_* extensions are available, this is only used for blitting and effects.
+ 		glGenFramebuffers(1, &internal3d.fbo);
+-		glBindFramebuffer(GL_FRAMEBUFFER, internal3d.fbo);
++		FramebufferBinding binding(GL_FRAMEBUFFER, internal3d.fbo);
+ 
+ #ifndef IOS_ENABLED
+ 		if (emulate_multiview) {
+@@ -274,7 +272,6 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
+ 		}
+ 
+ 		glBindTexture(texture_target, 0);
+-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ 	}
+ 
+ 	if (msaa3d.mode == RSE::VIEWPORT_MSAA_DISABLED) {
+@@ -315,7 +312,7 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
+ 
+ 			// Create our MSAA 3D FBO.
+ 			glGenFramebuffers(1, &msaa3d.fbo);
+-			glBindFramebuffer(GL_FRAMEBUFFER, msaa3d.fbo);
++			FramebufferBinding binding(GL_FRAMEBUFFER, msaa3d.fbo);
+ 
+ 			glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msaa3d.color);
+ 			glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, msaa3d.depth);
+@@ -328,7 +325,6 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
+ 			}
+ 
+ 			glBindRenderbuffer(GL_RENDERBUFFER, 0);
+-			glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ #if !defined(IOS_ENABLED) && !defined(WEB_ENABLED)
+ 		} else if (use_multiview && !config->rt_msaa_multiview_supported) {
+ 			// Render to texture extensions not supported? fall back to MSAA textures through GL_EXT_multiview_texture_multisample.
+@@ -361,7 +357,7 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
+ 
+ 			// Create our MSAA 3D FBO.
+ 			glGenFramebuffers(1, &msaa3d.fbo);
+-			glBindFramebuffer(GL_FRAMEBUFFER, msaa3d.fbo);
++			FramebufferBinding binding(GL_FRAMEBUFFER, msaa3d.fbo);
+ 
+ 			glFramebufferTextureMultiviewOVR(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, msaa3d.color, 0, 0, view_count);
+ 			glFramebufferTextureMultiviewOVR(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, msaa3d.depth, 0, 0, view_count);
+@@ -374,7 +370,6 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
+ 			}
+ 
+ 			glBindTexture(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, 0);
+-			glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ #endif
+ #if defined(ANDROID_ENABLED) || defined(WEB_ENABLED) // Only supported on OpenGLES!
+ 		} else if (!use_internal_buffer) {
+@@ -392,7 +387,7 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
+ 			// We render to our internal textures, MSAA is only done in tile memory only.
+ 			// On mobile this means MSAA never leaves tile memory = efficiency!
+ 			glGenFramebuffers(1, &msaa3d.fbo);
+-			glBindFramebuffer(GL_FRAMEBUFFER, msaa3d.fbo);
++			FramebufferBinding binding(GL_FRAMEBUFFER, msaa3d.fbo);
+ 
+ 			_rt_attach_textures(internal3d.color, internal3d.depth, msaa3d.samples, view_count, true);
+ 
+@@ -402,8 +397,6 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
+ 				msaa3d.mode = RSE::VIEWPORT_MSAA_DISABLED;
+ 				WARN_PRINT("Could not create 3D MSAA framebuffer, status: " + texture_storage->get_framebuffer_error(status));
+ 			}
+-
+-			glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ #endif
+ 		} else {
+ 			// HUH? how did we get here?
+@@ -485,7 +478,7 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
+ 		needs_init_check = true;
+ 	}
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, backbuffer3d.fbo);
++	FramebufferBinding binding(GL_FRAMEBUFFER, backbuffer3d.fbo);
+ 
+ 	bool use_array = view_count > 1 && (GLES3::Config::get_singleton()->multiview_supported || emulate_multiview);
+ 	GLenum texture_target = use_array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+@@ -563,7 +556,6 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
+ 	}
+ 
+ 	glBindTexture(texture_target, 0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ void RenderSceneBuffersGLES3::_clear_back_buffers() {
+@@ -597,6 +589,8 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
+ 		return;
+ 	}
+ 
++	FramebufferBinding binding(GL_FRAMEBUFFER);
++
+ 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+ 	Size2i level_size = internal_size;
+ 	for (int i = 0; i < 4; i++) {
+@@ -636,7 +630,6 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
+ 	}
+ 
+ 	glBindTexture(GL_TEXTURE_2D, 0);
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+ }
+ 
+ void RenderSceneBuffersGLES3::_clear_glow_buffers() {
+@@ -723,9 +716,8 @@ GLuint RenderSceneBuffersGLES3::get_render_fbo(int p_view) {
+ 		GLuint depth = texture_storage->render_target_get_depth(render_target);
+ 		bool depth_has_stencil = texture_storage->render_target_get_depth_has_stencil(render_target);
+ 
+-		glBindFramebuffer(GL_FRAMEBUFFER, rt_fbo);
++		FramebufferBinding binding(GL_FRAMEBUFFER, rt_fbo);
+ 		_rt_attach_textures(color, depth, msaa3d.samples, view_count, depth_has_stencil);
+-		glBindFramebuffer(GL_FRAMEBUFFER, texture_storage->system_fbo);
+ 	}
+ 
+ 	return rt_fbo;
+diff --git a/drivers/gles3/storage/texture_storage.h b/drivers/gles3/storage/texture_storage.h
+index 1e8a35c105cd84caebfea1373df5663ce41d8b3d..64cc41d249c5321e68b940179fd6f4f20aca0f8e 100644
+--- a/drivers/gles3/storage/texture_storage.h
++++ b/drivers/gles3/storage/texture_storage.h
+@@ -845,6 +845,7 @@ public:
+ 
+ 	/* RENDER TARGET API */
+ 
++	// Compatibility state for platform GL managers that have not migrated to per-window FBO lookup yet.
+ 	static GLuint system_fbo;
+ 
+ 	RenderTarget *get_render_target(RID p_rid) { return render_target_owner.get_or_null(p_rid); }
+@@ -939,10 +940,6 @@ public:
+ 		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+ 	}
+ 
+-	void bind_framebuffer_system() {
+-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+-	}
+-
+ 	String get_framebuffer_error(GLenum p_status);
+ 
+ 	virtual void texture_2d_attach_streaming_state(RID p_texture, RID p_streaming_state) override {}
+diff --git a/drivers/gles3/storage/utilities.h b/drivers/gles3/storage/utilities.h
+index 926c9184462b001e50aa80f3cd25fb6def95a103..c3912a7e29a2ef4bf0a4492475e607d07d6e5d97 100644
+--- a/drivers/gles3/storage/utilities.h
++++ b/drivers/gles3/storage/utilities.h
+@@ -37,6 +37,48 @@
+ 
+ #include <platform_gl.h>
+ 
++class FramebufferBinding {
++public:
++	FramebufferBinding(GLenum p_target) :
++			FramebufferBinding(p_target, 0, false) {}
++
++	FramebufferBinding(GLenum p_target, GLuint p_framebuffer) :
++			FramebufferBinding(p_target, p_framebuffer, true) {}
++
++	FramebufferBinding(GLenum p_target, GLuint p_framebuffer, bool p_bind) {
++		target = p_target;
++		GLenum binding_target;
++		switch (p_target) {
++			case GL_FRAMEBUFFER:
++				binding_target = GL_FRAMEBUFFER_BINDING;
++				break;
++			case GL_READ_FRAMEBUFFER:
++				binding_target = GL_READ_FRAMEBUFFER_BINDING;
++				break;
++			case GL_DRAW_FRAMEBUFFER:
++				binding_target = GL_DRAW_FRAMEBUFFER_BINDING;
++				break;
++		}
++		glGetIntegerv(binding_target, &framebuffer);
++		if (p_bind) {
++			glBindFramebuffer(p_target, p_framebuffer);
++		}
++	}
++	~FramebufferBinding() {
++		reset();
++	}
++	void reset() {
++		if (target != 0) {
++			glBindFramebuffer(target, framebuffer);
++			target = 0;
++		}
++	}
++
++private:
++	GLenum target = 0;
++	GLint framebuffer;
++};
++
+ namespace GLES3 {
+ 
+ /* VISIBILITY NOTIFIER */
+diff --git a/servers/rendering/gl_manager.h b/servers/rendering/gl_manager.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a551c6f843738860dfe0ceb5b2a916f255e4df8d
+--- /dev/null
++++ b/servers/rendering/gl_manager.h
+@@ -0,0 +1,63 @@
++/**************************************************************************/
++/*  gl_manager.h                                                          */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#if defined(GLES3_ENABLED)
++// These must come first to avoid windows.h mess.
++#include "platform_gl.h"
++#endif
++
++#include "core/error/error_macros.h"
++#include "servers/display/display_server.h"
++
++class GLManager {
++public:
++	virtual Error open_display(void *p_display) = 0;
++	virtual Error window_create(DisplayServerEnums::WindowID p_window_id, void *p_native_id, int p_width, int p_height) = 0;
++	virtual void window_resize(DisplayServerEnums::WindowID p_window_id, int p_width, int p_height) = 0;
++	virtual void window_destroy(DisplayServerEnums::WindowID p_window_id) = 0;
++	virtual Size2i window_get_size(DisplayServerEnums::WindowID p_window_id) const = 0;
++	virtual int window_get_render_target(DisplayServerEnums::WindowID p_window_id) const = 0;
++	virtual int window_get_color_texture(DisplayServerEnums::WindowID p_id) const = 0;
++	virtual void release_current() = 0;
++	virtual void swap_buffers() = 0;
++
++	virtual void window_make_current(DisplayServerEnums::WindowID p_window_id) = 0;
++
++	virtual void set_use_vsync(bool p_use) = 0;
++	virtual bool is_using_vsync() const = 0;
++	virtual bool validate_driver() const = 0;
++
++	virtual Error initialize(void *p_native_display = nullptr) = 0;
++
++	GLManager() {}
++	virtual ~GLManager() {}
++};
+diff --git a/thirdparty/glad/egl.c b/thirdparty/glad/egl.c
+index 3b260f4dd13d58d457e3a21eae642fbae6ee9741..9822b3e375d4408abf042ff7277d1ff122f010a5 100644
+--- a/thirdparty/glad/egl.c
++++ b/thirdparty/glad/egl.c
+@@ -359,7 +359,15 @@ static GLADapiproc glad_egl_get_proc(void *vuserptr, const char* name) {
+ 
+ static void* _egl_handle = NULL;
+ 
+-static void* glad_egl_dlopen_handle(void) {
++static const char** _egl_names = NULL;
++static int _egl_count = 0;
++
++void gladSetupEGL(int eglc, const char* eglnames[]) {
++    _egl_count = eglc;
++    _egl_names = eglnames;
++}
++
++static void* glad_egl_dlopen_handle() {
+ #if GLAD_PLATFORM_APPLE
+     static const char *NAMES[] = {"libEGL.dylib"};
+ #elif GLAD_PLATFORM_WIN32
+@@ -369,7 +377,11 @@ static void* glad_egl_dlopen_handle(void) {
+ #endif
+ 
+     if (_egl_handle == NULL) {
+-        _egl_handle = glad_get_dlopen_handle(NAMES, sizeof(NAMES) / sizeof(NAMES[0]));
++        if (_egl_count == 0) {
++            _egl_count = sizeof(NAMES) / sizeof(NAMES[0]);
++            _egl_names = NAMES;
++        }
++        _egl_handle = glad_get_dlopen_handle(_egl_names, _egl_count);
+     }
+ 
+     return _egl_handle;
+@@ -407,10 +419,63 @@ int gladLoaderLoadEGL(EGLDisplay display) {
+ 
+ 
+ void gladLoaderUnloadEGL(void) {
++    glad_eglBindAPI = NULL;
++    glad_eglBindTexImage = NULL;
++    glad_eglChooseConfig = NULL;
++    glad_eglClientWaitSync = NULL;
++    glad_eglCopyBuffers = NULL;
++    glad_eglCreateContext = NULL;
++    glad_eglCreateImage = NULL;
++    glad_eglCreatePbufferFromClientBuffer = NULL;
++    glad_eglCreatePbufferSurface = NULL;
++    glad_eglCreatePixmapSurface = NULL;
++    glad_eglCreatePlatformPixmapSurface = NULL;
++    glad_eglCreatePlatformPixmapSurfaceEXT = NULL;
++    glad_eglCreatePlatformWindowSurface = NULL;
++    glad_eglCreatePlatformWindowSurfaceEXT = NULL;
++    glad_eglCreateSync = NULL;
++    glad_eglCreateWindowSurface = NULL;
++    glad_eglDestroyContext = NULL;
++    glad_eglDestroyImage = NULL;
++    glad_eglDestroySurface = NULL;
++    glad_eglDestroySync = NULL;
++    glad_eglGetConfigAttrib = NULL;
++    glad_eglGetConfigs = NULL;
++    glad_eglGetCurrentContext = NULL;
++    glad_eglGetCurrentDisplay = NULL;
++    glad_eglGetCurrentSurface = NULL;
++    glad_eglGetDisplay = NULL;
++    glad_eglGetError = NULL;
++    glad_eglGetPlatformDisplay = NULL;
++    glad_eglGetPlatformDisplayEXT = NULL;
++    glad_eglGetProcAddress = NULL;
++    glad_eglGetSyncAttrib = NULL;
++    glad_eglInitialize = NULL;
++    glad_eglMakeCurrent = NULL;
++    glad_eglQueryAPI = NULL;
++    glad_eglQueryContext = NULL;
++    glad_eglQueryString = NULL;
++    glad_eglQuerySurface = NULL;
++    glad_eglReleaseTexImage = NULL;
++    glad_eglReleaseThread = NULL;
++    glad_eglSetBlobCacheFuncsANDROID = NULL;
++    glad_eglSurfaceAttrib = NULL;
++    glad_eglSwapBuffers = NULL;
++    glad_eglSwapInterval = NULL;
++    glad_eglTerminate = NULL;
++    glad_eglWaitClient = NULL;
++    glad_eglWaitGL = NULL;
++    glad_eglWaitNative = NULL;
++    glad_eglWaitSync = NULL;
++
+     if (_egl_handle != NULL) {
+         glad_close_dlopen_handle(_egl_handle);
+         _egl_handle = NULL;
+     }
++    if (_egl_count != 0) {
++        _egl_count = 0;
++        _egl_names = NULL;
++    }
+ }
+ 
+ #endif /* GLAD_EGL */
+diff --git a/thirdparty/glad/gl.c b/thirdparty/glad/gl.c
+index 0d4c77ed595bb73be41b83e9e664be131959c9c2..424c75d1a93dcd02f6426b3cb19d50941d08bb6f 100644
+--- a/thirdparty/glad/gl.c
++++ b/thirdparty/glad/gl.c
+@@ -2348,7 +2348,7 @@ int gladLoadGLES2UserPtr( GLADuserptrloadfunc load, void *userptr) {
+     int version;
+ 
+     glad_glGetString = (PFNGLGETSTRINGPROC) load(userptr, "glGetString");
+-    if(glad_glGetString == NULL) return 0;
++    if(glad_glGetString == NULL) return -1; // Could not load glGetString
+     version = glad_gl_find_core_gles2();
+ 
+     glad_gl_load_GL_ES_VERSION_2_0(load, userptr);
+@@ -2356,7 +2356,7 @@ int gladLoadGLES2UserPtr( GLADuserptrloadfunc load, void *userptr) {
+     glad_gl_load_GL_ES_VERSION_3_1(load, userptr);
+     glad_gl_load_GL_ES_VERSION_3_2(load, userptr);
+ 
+-    if (!glad_gl_find_extensions_gles2()) return 0;
++    if (!glad_gl_find_extensions_gles2()) return -3; // Could not load extensions
+     glad_gl_load_GL_OVR_multiview(load, userptr);
+ 
+ 
+@@ -2650,6 +2650,14 @@ static GLADapiproc glad_gles2_get_proc(void *vuserptr, const char* name) {
+ 
+ static void* _glad_GLES2_loader_handle = NULL;
+ 
++static const char** _gl_names = NULL;
++static int _gl_count = 0;
++
++void gladSetupGLES2(int glc, const char* glnames[]) {
++    _gl_count = glc;
++    _gl_names = glnames;
++}
++
+ static void* glad_gles2_dlopen_handle(void) {
+ #if GLAD_PLATFORM_EMSCRIPTEN
+ #elif GLAD_PLATFORM_APPLE
+@@ -2665,7 +2673,11 @@ static void* glad_gles2_dlopen_handle(void) {
+     return NULL;
+ #else
+     if (_glad_GLES2_loader_handle == NULL) {
+-        _glad_GLES2_loader_handle = glad_get_dlopen_handle(NAMES, sizeof(NAMES) / sizeof(NAMES[0]));
++        if (_gl_count == 0) {
++            _gl_count = sizeof(NAMES) / sizeof(NAMES[0]);
++            _gl_names = NAMES;
++        }
++        _glad_GLES2_loader_handle = glad_get_dlopen_handle(_gl_names, _gl_count);
+     }
+ 
+     return _glad_GLES2_loader_handle;
+@@ -2710,7 +2722,7 @@ int gladLoaderLoadGLES2(void) {
+ 
+         version = gladLoadGLES2UserPtr(glad_gles2_get_proc, &userptr);
+ 
+-        if (!version && did_load) {
++        if (version <= 0 && did_load) {
+             gladLoaderUnloadGLES2();
+         }
+     }
+@@ -2726,6 +2738,10 @@ void gladLoaderUnloadGLES2(void) {
+         glad_close_dlopen_handle(_glad_GLES2_loader_handle);
+         _glad_GLES2_loader_handle = NULL;
+     }
++    if (_gl_count != 0) {
++        _gl_count = 0;
++        _gl_names = NULL;
++    }
+ }
+ 
+ #endif /* GLAD_GLES2 */
+diff --git a/thirdparty/glad/glad/egl.h b/thirdparty/glad/glad/egl.h
+index e8363c8735b9c3b22525684668dfb5b447b8e4b6..fdca5d800b558604cd8b4d9ae7372837b3967cb0 100644
+--- a/thirdparty/glad/glad/egl.h
++++ b/thirdparty/glad/glad/egl.h
+@@ -562,6 +562,8 @@ GLAD_API_CALL int gladLoadEGL(EGLDisplay display, GLADloadfunc load);
+ 
+ #ifdef GLAD_EGL
+ 
++GLAD_API_CALL void gladSetupEGL(int eglc, const char* eglNames[]);
++
+ GLAD_API_CALL int gladLoaderLoadEGL(EGLDisplay display);
+ 
+ GLAD_API_CALL void gladLoaderUnloadEGL(void);
+diff --git a/thirdparty/glad/glad/gl.h b/thirdparty/glad/glad/gl.h
+index 091b60c3e2a564e5854a66fdca2362c607e64dc2..85ed196cb10fcee02fadc6000877c5a8c4f183da 100644
+--- a/thirdparty/glad/glad/gl.h
++++ b/thirdparty/glad/glad/gl.h
+@@ -4582,6 +4582,8 @@ GLAD_API_CALL void gladLoaderUnloadGL(void);
+ #endif
+ #ifdef GLAD_GLES2
+ 
++GLAD_API_CALL void gladSetupGLES2(int glc, const char *glnames[]);
++
+ GLAD_API_CALL int gladLoaderLoadGLES2(void);
+ GLAD_API_CALL void gladLoaderUnloadGLES2(void);
+ 

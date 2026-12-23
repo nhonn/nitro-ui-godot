@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Tue, 15 Sep 2026 14:59:58 +0200
+Subject: [PATCH 01/32] LibGodot: Add general compatibility fixes
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ modules/lightmapper_rd/lm_area_lights_inc.glsl | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/modules/lightmapper_rd/lm_area_lights_inc.glsl b/modules/lightmapper_rd/lm_area_lights_inc.glsl
+index 19ad0c9a520937c0dc2ceb9bf361187135004cf9..57c423ea18463d5aa0b9e0e06b3a7f0c1a0b6c8f 100644
+--- a/modules/lightmapper_rd/lm_area_lights_inc.glsl
++++ b/modules/lightmapper_rd/lm_area_lights_inc.glsl
+@@ -8,7 +8,7 @@ float acos_approx(float p_x) {
+ 	float x = abs(p_x);
+ 	float res = -0.156583f * x + (M_PI / 2.0);
+ 	res *= sqrt(1.0f - x);
+-	return (p_x >= 0) ? res : M_PI - res;
++	return (p_x >= 0.0) ? res : M_PI - res;
+ }
+ 
+ vec3 fetch_ltc_lod(vec2 uv, vec4 texture_rect, float lod, float max_mipmap, texture2D area_light_atlas, sampler texture_sampler) {

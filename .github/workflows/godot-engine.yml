@@ -1,0 +1,205 @@
+name: Godot engine
+
+# Builds LibGodot with godot/scripts. A `godot-v*` tag, or a manual run with `publish`, also creates the GitHub release
+# that packages/nitro-ui-godot/godot.json pins.
+#
+# To publish an engine: change `release` and the URLs in godot.json to the next tag with null checksums, push that, and
+# push the tag or run this workflow with `publish`. Then commit the godot.json attached to the release.
+on:
+  push:
+    tags: ['godot-v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release pinned in godot.json
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Limits each SCons cache, since GitHub keeps 10 GB of caches per repository.
+  GODOT_CACHE_LIMIT_GB: 2
+
+jobs:
+  release:
+    name: Check the release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          tag=$(jq -r .release packages/nitro-ui-godot/godot.json)
+          # 4.8-stable is released as godot-v4.8.0-nitro.N.
+          version=$(jq -r .upstream.tag godot/engine.json)
+          version=${version%-stable}
+          case "$version" in *.*.*) ;; *) version="$version.0" ;; esac
+          if [[ ! "$tag" =~ ^godot-v${version//./\\.}-nitro\.[0-9]+$ ]]; then
+            echo "::error::godot.json pins $tag, but engine.json builds Godot $version"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match $tag in godot.json"
+            exit 1
+          fi
+          if [ "$PUBLISH" = true ] && gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::Release $tag exists already. Its checksums are pinned, so publish the next one instead"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.configuration }}
+    needs: release
+    runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || 'ubuntu-latest' }}
+    # Each job builds two architectures from source. Without a cache that takes hours.
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android]
+        configuration: [debug, release]
+    env:
+      CONFIGURATION: ${{ matrix.configuration }}
+    steps:
+      - uses: actions/checkout@v7
+      # Outside the checkout, because upload-artifact skips hidden directories such as godot/.work.
+      - run: echo "GODOT_WORK_DIR=$RUNNER_TEMP/godot-work" >> "$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install SCons
+        run: |
+          uv tool install --python "$(jq -r .toolchain.python godot/engine.json)" --with zstandard \
+            "scons==$(jq -r .toolchain.scons godot/engine.json)"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - if: matrix.platform == 'android'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: matrix.platform == 'android'
+        name: Install the Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install \
+            "ndk;$(jq -r .toolchain.androidNdk godot/engine.json)" \
+            "build-tools;$(jq -r .toolchain.androidBuildTools godot/engine.json)" \
+            "platforms;$(jq -r .toolchain.androidPlatform godot/engine.json)"
+
+      - run: godot/scripts/fetch-engine.sh
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.GODOT_WORK_DIR }}/scons-cache
+          key: scons-${{ matrix.platform }}-${{ matrix.configuration }}-${{ hashFiles('godot/engine.json', 'godot/patches/**') }}
+          restore-keys: scons-${{ matrix.platform }}-${{ matrix.configuration }}-
+
+      - if: matrix.platform == 'ios'
+        name: Build the device and simulator libraries
+        run: godot/scripts/build-ios.sh --device --simulator "--$CONFIGURATION"
+      - if: matrix.platform == 'android'
+        name: Build the arm64-v8a and x86_64 libraries
+        run: godot/scripts/build-android.sh --abi arm64-v8a --abi x86_64 "--$CONFIGURATION"
+
+      - name: Check the architectures
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          out="$GODOT_WORK_DIR/out/$PLATFORM/$CONFIGURATION"
+          if [ "$PLATFORM" = ios ]; then
+            test -f "$out/LibGodot.xcframework/ios-arm64/libgodot.a"
+            test -f "$out/LibGodot.xcframework/ios-arm64-simulator/libgodot.a"
+          else
+            test -f "$out/jniLibs/arm64-v8a/libgodot_android.so"
+            test -f "$out/jniLibs/x86_64/libgodot_android.so"
+          fi
+
+      # package.sh also needs the interface header that the build generates. The paths in the artifact start at the
+      # work directory, their closest common parent.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libgodot-${{ matrix.platform }}-${{ matrix.configuration }}
+          path: |
+            ${{ env.GODOT_WORK_DIR }}/out/ios/${{ matrix.configuration }}/LibGodot.xcframework
+            ${{ env.GODOT_WORK_DIR }}/out/android/${{ matrix.configuration }}
+            ${{ env.GODOT_WORK_DIR }}/godot/core/extension/gdextension_interface.gen.h
+          if-no-files-found: error
+          retention-days: 14
+
+  package:
+    name: Package
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Creates the GitHub release and its tag.
+      contents: write
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "GODOT_WORK_DIR=$RUNNER_TEMP/godot-work" >> "$GITHUB_ENV"
+      # package.sh takes the C headers from the patched source.
+      - run: godot/scripts/fetch-engine.sh
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: libgodot-*
+          merge-multiple: true
+          path: ${{ env.GODOT_WORK_DIR }}
+
+      - name: Package the debug and release builds
+        run: |
+          godot/scripts/package.sh --dist --debug
+          godot/scripts/package.sh --dist --release
+          cp THIRD_PARTY_NOTICES.md godot/dist/
+          cp "$GODOT_WORK_DIR/godot/COPYRIGHT.txt" godot/dist/GODOT_COPYRIGHT.txt
+
+      - name: Fill in the checksums of godot.json
+        run: |
+          jq --slurpfile manifest godot/dist/manifest.json '
+            (.assets | .. | objects | select(has("url"))) |= (.sha256 = $manifest[0].files[.url | split("/") | last].sha256)
+          ' packages/nitro-ui-godot/godot.json > godot/dist/godot.json
+          jq -e --arg base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/" '
+            [.assets | .. | objects | select(has("url"))] | all(.sha256 != null and (.url | startswith($base)))
+          ' godot/dist/godot.json > /dev/null || {
+            echo "::error::An asset in godot.json was not built, or its URL is not in release $TAG"
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: godot/dist
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create the GitHub release
+        if: needs.release.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version godot/engine.json)
+          {
+            echo "Prebuilt LibGodot $version for nitro-ui-godot: iOS (device and simulator) and Android (arm64-v8a and x86_64)."
+            echo
+            echo "Commit the attached \`godot.json\` to \`packages/nitro-ui-godot/\` to pin these builds."
+            echo
+            echo '```'
+            cat godot/dist/SHA256SUMS
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          # The npm releases stay the latest ones.
+          gh release create "$TAG" godot/dist/* --target "$GITHUB_SHA" --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" --latest=false

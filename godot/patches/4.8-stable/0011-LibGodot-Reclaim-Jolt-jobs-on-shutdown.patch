@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Thu, 24 Sep 2026 13:42:52 +0200
+Subject: [PATCH 11/32] LibGodot: Reclaim Jolt jobs on shutdown
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ modules/jolt_physics/spaces/jolt_job_system.cpp | 4 ++++
+ modules/jolt_physics/spaces/jolt_job_system.h   | 1 +
+ 2 files changed, 5 insertions(+)
+
+diff --git a/modules/jolt_physics/spaces/jolt_job_system.cpp b/modules/jolt_physics/spaces/jolt_job_system.cpp
+index bd81fb9b7e5f3bf164c5a62368624c070a15e2e2..3b617d91f7f9b32046f2308d1141ab3f32f18328 100644
+--- a/modules/jolt_physics/spaces/jolt_job_system.cpp
++++ b/modules/jolt_physics/spaces/jolt_job_system.cpp
+@@ -164,6 +164,10 @@ JoltJobSystem::JoltJobSystem() :
+ 	jobs.Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsJobs);
+ }
+ 
++JoltJobSystem::~JoltJobSystem() {
++	_reclaim_jobs();
++}
++
+ void JoltJobSystem::pre_step() {
+ 	// Nothing to do.
+ }
+diff --git a/modules/jolt_physics/spaces/jolt_job_system.h b/modules/jolt_physics/spaces/jolt_job_system.h
+index 372d161547cf28a24d92267ad348eead1f3b3efd..2d7a536e90068c78e1e14980111f1b1ddb37ceb2 100644
+--- a/modules/jolt_physics/spaces/jolt_job_system.h
++++ b/modules/jolt_physics/spaces/jolt_job_system.h
+@@ -93,6 +93,7 @@ class JoltJobSystem final : public JPH::JobSystemWithBarrier {
+ 
+ public:
+ 	JoltJobSystem();
++	~JoltJobSystem();
+ 
+ 	void pre_step();
+ 	void post_step();

@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Fri, 29 May 2026 12:57:08 +0200
+Subject: [PATCH 20/32] LibGodot: Expose extension API dumps to scripts
+
+Developed by [Migeran](https://migeran.com)
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ core/extension/extension_api_dump.cpp | 17 ++++++++++++++++-
+ core/extension/extension_api_dump.h   |  9 ++++++++-
+ core/register_core_types.cpp          |  7 +++++++
+ 3 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/core/extension/extension_api_dump.cpp b/core/extension/extension_api_dump.cpp
+index 3f04e9f074a8ad29f85ba986e68831187fd70617..79ba4d7de48a90f173c99fe740b6a5458d344844 100644
+--- a/core/extension/extension_api_dump.cpp
++++ b/core/extension/extension_api_dump.cpp
+@@ -45,6 +45,13 @@
+ #ifdef TOOLS_ENABLED
+ #include "editor/doc/editor_help.h"
+ 
++void GDExtensionAPIDump::_bind_methods() {
++	ClassDB::bind_static_method("GDExtensionAPIDump", D_METHOD("generate_extension_api", "include_docs"), &GDExtensionAPIDump::generate_extension_api, DEFVAL(false));
++	ClassDB::bind_static_method("GDExtensionAPIDump", D_METHOD("dump_extension_api"), &GDExtensionAPIDump::dump_extension_api);
++	ClassDB::bind_static_method("GDExtensionAPIDump", D_METHOD("generate_extension_json_file", "path", "include_docs"), &GDExtensionAPIDump::generate_extension_json_file, DEFVAL(false));
++	ClassDB::bind_static_method("GDExtensionAPIDump", D_METHOD("validate_extension_json_file", "path"), &GDExtensionAPIDump::validate_extension_json_file);
++}
++
+ static String get_builtin_or_variant_type_name(const Variant::Type p_type) {
+ 	if (p_type == Variant::NIL) {
+ 		return "Variant";
+@@ -1353,7 +1360,7 @@ Dictionary GDExtensionAPIDump::generate_extension_api(bool p_include_docs) {
+ 				for (const MethodInfo &method_info : method_list) {
+ 					Dictionary method;
+ 					method["name"] = method_info.name;
+-					method["is_static"] = method_info.is_static;
++					method["is_static"] = bool(method_info.flags & METHOD_FLAG_STATIC);
+ 
+ 					bool has_return = method_info.return_val.type != Variant::NIL || (method_info.return_val.usage & PROPERTY_USAGE_NIL_IS_VARIANT);
+ 					if (has_return) {
+@@ -1506,6 +1513,14 @@ Dictionary GDExtensionAPIDump::generate_extension_api(bool p_include_docs) {
+ 	return api_dump;
+ }
+ 
++String GDExtensionAPIDump::dump_extension_api() {
++	Dictionary api = generate_extension_api(true);
++	Ref<JSON> json;
++	json.instantiate();
++
++	return json->stringify(api, "\t", false) + "\n";
++}
++
+ void GDExtensionAPIDump::generate_extension_json_file(const String &p_path, bool p_include_docs) {
+ 	Dictionary api = generate_extension_api(p_include_docs);
+ 	Ref<JSON> json;
+diff --git a/core/extension/extension_api_dump.h b/core/extension/extension_api_dump.h
+index 1f6e1de45447d5bbe517cc8153c6259f2ddf13fd..6daedb171d4930edfca06f03d76c42ae5a0b0a5f 100644
+--- a/core/extension/extension_api_dump.h
++++ b/core/extension/extension_api_dump.h
+@@ -33,12 +33,19 @@
+ #ifdef TOOLS_ENABLED
+ 
+ #include "core/error/error_list.h"
++#include "core/object/object.h"
+ #include "core/string/ustring.h"
+ #include "core/variant/dictionary.h"
+ 
+-class GDExtensionAPIDump {
++class GDExtensionAPIDump : public Object {
++	GDCLASS(GDExtensionAPIDump, Object);
++
++protected:
++	static void _bind_methods();
++
+ public:
+ 	static Dictionary generate_extension_api(bool p_include_docs = false);
++	static String dump_extension_api();
+ 	static void generate_extension_json_file(const String &p_path, bool p_include_docs = false);
+ 	static Error validate_extension_json_file(const String &p_path);
+ };
+diff --git a/core/register_core_types.cpp b/core/register_core_types.cpp
+index ecb7690e8affc234a81485fcf3a948adbb71da2c..310d0a2c11d616c48a74f1b5d41e843f6e5f10cb 100644
+--- a/core/register_core_types.cpp
++++ b/core/register_core_types.cpp
+@@ -42,6 +42,9 @@
+ #include "core/extension/gdextension_manager.h"
+ #include "core/extension/gdextension_resource_format.h"
+ #include "core/extension/godot_instance.h"
++#ifdef TOOLS_ENABLED
++#include "core/extension/extension_api_dump.h"
++#endif
+ #include "core/input/input.h"
+ #include "core/input/input_map.h"
+ #include "core/input/shortcut.h"
+@@ -299,6 +302,10 @@ void register_core_types() {
+ 
+ 	GDREGISTER_CLASS(GDExtension);
+ 
++#ifdef TOOLS_ENABLED
++	GDREGISTER_ABSTRACT_CLASS(GDExtensionAPIDump);
++#endif
++
+ 	GDREGISTER_ABSTRACT_CLASS(GodotInstance);
+ 
+ 	GDREGISTER_ABSTRACT_CLASS(GDExtensionManager);

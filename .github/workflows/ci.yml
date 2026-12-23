@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Lint and typecheck
+    name: Lint, typecheck and test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,4 +25,8 @@ jobs:
       # Also generates the bindings and prepares the example through the postinstall scripts.
       - run: bun install --frozen-lockfile
       - run: bun run lint
+      - run: bun run format:check
       - run: bun run typecheck
+      - run: bun run test
+      # Fails if src/generated/godot-api.ts does not match the generator and the pinned Godot API.
+      - run: bun run --cwd packages/nitro-ui-godot generate:types:check

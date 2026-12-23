@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Thu, 17 Sep 2026 15:52:50 +0200
+Subject: [PATCH 16/32] LibGodot: Add GodotInstance lifecycle callbacks
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ core/extension/godot_instance.cpp | 36 +++++++++++++++++++++++++++++--
+ core/extension/godot_instance.h   | 24 ++++++++++++++++++---
+ 2 files changed, 55 insertions(+), 5 deletions(-)
+
+diff --git a/core/extension/godot_instance.cpp b/core/extension/godot_instance.cpp
+index 1ced0a09c0b6331d0fcf1127de8359396c53cdd1..6f76ca28a927e08253d0e4fd4066c26373a5d86b 100644
+--- a/core/extension/godot_instance.cpp
++++ b/core/extension/godot_instance.cpp
+@@ -53,23 +53,32 @@ GodotInstance::GodotInstance() {
+ GodotInstance::~GodotInstance() {
+ }
+ 
+-bool GodotInstance::initialize(GDExtensionInitializationFunction p_init_func) {
++bool GodotInstance::initialize(GDExtensionInitializationFunction p_init_func, GodotInstanceCallbacks *p_callbacks) {
+ 	print_verbose("Godot Instance initialization");
++	callbacks = p_callbacks;
+ 	GDExtensionManager *gdextension_manager = GDExtensionManager::get_singleton();
+ 	GDExtensionPtr<const GDExtensionInitializationFunction> ptr((const GDExtensionInitializationFunction *)&p_init_func);
+ 	GDExtensionManager::LoadStatus status = gdextension_manager->load_extension_from_function("libgodot://main", ptr);
+ 	return status == GDExtensionManager::LoadStatus::LOAD_STATUS_OK;
+ }
+ 
++#define CALL_CB(cb) \
++	if (callbacks) { \
++		callbacks->cb(this); \
++	}
++
+ bool GodotInstance::start() {
+ 	print_verbose("GodotInstance::start()");
++	CALL_CB(before_setup2);
+ 	Error err = Main::setup2();
+ 	if (err != OK) {
+ 		return false;
+ 	}
++	CALL_CB(before_start);
+ 	started = Main::start() == EXIT_SUCCESS;
+ 	if (started) {
+ 		OS::get_singleton()->get_main_loop()->initialize();
++		CALL_CB(after_start);
+ 	}
+ 	return started;
+ }
+@@ -79,8 +88,15 @@ bool GodotInstance::is_started() {
+ }
+ 
+ bool GodotInstance::iteration() {
++	if (callbacks) {
++		callbacks->before_iteration(this);
++	}
+ 	DisplayServer::get_singleton()->process_events();
+-	return Main::iteration();
++	bool exit = Main::iteration();
++	if (callbacks) {
++		callbacks->after_iteration(this, exit);
++	}
++	return exit;
+ }
+ 
+ void GodotInstance::stop() {
+@@ -97,6 +113,10 @@ void GodotInstance::focus_out() {
+ 		if (OS::get_singleton()->get_main_loop()) {
+ 			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_OUT);
+ 		}
++
++		if (callbacks) {
++			callbacks->focus_out(this);
++		}
+ 	}
+ }
+ 
+@@ -106,6 +126,10 @@ void GodotInstance::focus_in() {
+ 		if (OS::get_singleton()->get_main_loop()) {
+ 			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_IN);
+ 		}
++
++		if (callbacks) {
++			callbacks->focus_in(this);
++		}
+ 	}
+ }
+ 
+@@ -115,12 +139,20 @@ void GodotInstance::pause() {
+ 		if (OS::get_singleton()->get_main_loop()) {
+ 			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_PAUSED);
+ 		}
++
++		if (callbacks) {
++			callbacks->pause(this);
++		}
+ 	}
+ }
+ 
+ void GodotInstance::resume() {
+ 	print_verbose("GodotInstance::resume()");
+ 	if (started) {
++		if (callbacks) {
++			callbacks->resume(this);
++		}
++
+ 		if (OS::get_singleton()->get_main_loop()) {
+ 			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_RESUMED);
+ 		}
+diff --git a/core/extension/godot_instance.h b/core/extension/godot_instance.h
+index 5014f68a6b123695fd420635bc305fdcdf34393c..81a20fc7e88b09de28c92f9d0e414a8503d24fb1 100644
+--- a/core/extension/godot_instance.h
++++ b/core/extension/godot_instance.h
+@@ -33,19 +33,37 @@
+ #include "core/extension/gdextension_interface.gen.h"
+ #include "core/object/object.h"
+ 
++class GodotInstance;
++class GodotInstanceCallbacks {
++public:
++	virtual ~GodotInstanceCallbacks() = default;
++
++	virtual void before_setup2(GodotInstance *p_instance) {}
++	virtual void before_start(GodotInstance *p_instance) {}
++	virtual void after_start(GodotInstance *p_instance) {}
++	virtual void focus_out(GodotInstance *p_instance) {}
++	virtual void focus_in(GodotInstance *p_instance) {}
++	virtual void pause(GodotInstance *p_instance) {}
++	virtual void resume(GodotInstance *p_instance) {}
++	virtual void before_iteration(GodotInstance *p_instance) {}
++	virtual void after_iteration(GodotInstance *p_instance, bool exit) {}
++};
++
+ class GodotInstance : public Object {
+ 	GDCLASS(GodotInstance, Object);
+ 
+-	bool started = false;
+-
+ protected:
+ 	static void _bind_methods();
+ 
++	bool started = false;
++
++	GodotInstanceCallbacks *callbacks = nullptr;
++
+ public:
+ 	GodotInstance();
+ 	~GodotInstance();
+ 
+-	bool initialize(GDExtensionInitializationFunction p_init_func);
++	bool initialize(GDExtensionInitializationFunction p_init_func, GodotInstanceCallbacks *p_callbacks = nullptr);
+ 
+ 	bool start();
+ 	bool is_started();

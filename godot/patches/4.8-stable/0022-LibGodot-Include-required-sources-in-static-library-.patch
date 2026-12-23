@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Thu, 1 Oct 2026 10:44:12 +0200
+Subject: [PATCH 22/32] LibGodot: Include required sources in static library
+ builds
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ modules/text_server_adv/SCsub | 35 ++++++++++++++++++++---------------
+ 1 file changed, 20 insertions(+), 15 deletions(-)
+
+diff --git a/modules/text_server_adv/SCsub b/modules/text_server_adv/SCsub
+index 0c3c78a2bc179e4ba02a04dc211b25a996ef2079..352cc18b1a7153d162d270f6bd8ba9aac7f6b6d8 100644
+--- a/modules/text_server_adv/SCsub
++++ b/modules/text_server_adv/SCsub
+@@ -98,24 +98,29 @@ if env["builtin_harfbuzz"]:
+         "src/hb-shaper.cc",
+         "src/hb-static.cc",
+         "src/hb-style.cc",
+-        # "src/hb-subset-cff-common.cc",
+-        # "src/hb-subset-cff1.cc",
+-        # "src/hb-subset-cff2.cc",
+-        # "src/hb-subset-input.cc",
+-        # "src/hb-subset-instancer-iup.cc",
+-        # "src/hb-subset-instancer-solver.cc",
+-        # "src/hb-subset-plan.cc",
+-        # "src/hb-subset-serialize.cc",
+-        # "src/hb-subset-table-cff.cc",
+-        # "src/hb-subset-table-color.cc",
+-        # "src/hb-subset-table-layout.cc",
+-        # "src/hb-subset-table-other.cc",
+-        # "src/hb-subset-table-var.cc",
++        "src/hb-subset-cff-common.cc",
++        "src/hb-subset-cff1.cc",
++        "src/hb-subset-cff2.cc",
++        "src/hb-subset-cff2-to-cff1.cc",
++        "src/hb-subset-input.cc",
++        "src/hb-subset-instancer-iup.cc",
++        "src/hb-subset-instancer-solver.cc",
++        "src/hb-subset-plan-layout.cc",
++        "src/hb-subset-plan-var.cc",
++        "src/hb-subset-plan.cc",
++        "src/hb-subset-serialize.cc",
++        "src/graph/gsubgpos-context.cc",
++        "src/hb-subset-table-cff.cc",
++        "src/hb-subset-table-color.cc",
++        "src/hb-subset-table-layout.cc",
++        "src/hb-subset-table-other.cc",
++        "src/hb-subset-table-var.cc",
++        "src/hb-raster.cc",
+         "src/hb-raster-draw.cc",
+         "src/hb-raster-image.cc",
+         "src/hb-raster-paint.cc",
+         "src/hb-vector-draw.cc",
+-        # "src/hb-vector-paint-pdf.cc",
++        "src/hb-vector-paint-pdf.cc",
+         "src/hb-vector-paint-svg.cc",
+         "src/hb-vector-paint.cc",
+         "src/hb-vector-path.cc",
+@@ -441,7 +446,7 @@ if env["builtin_icu4c"]:
+         "common/uset.cpp",
+         "common/uset_props.cpp",
+         "common/usetiter.cpp",
+-        # "common/ushape.cpp",
++        "common/ushape.cpp",
+         "common/usprep.cpp",
+         "common/ustack.cpp",
+         "common/ustr_cnv.cpp",

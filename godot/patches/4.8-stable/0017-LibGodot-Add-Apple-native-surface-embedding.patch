@@ -1,0 +1,3160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Tue, 15 Sep 2026 14:59:58 +0200
+Subject: [PATCH 17/32] LibGodot: Add Apple native-surface embedding
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ .../rendering_context_driver_vulkan_apple.h   |  10 +-
+ .../rendering_context_driver_vulkan_apple.mm} |  35 +-
+ .../apple/rendering_native_surface_apple.h    |  59 ++
+ .../apple/rendering_native_surface_apple.mm   | 661 ++++++++++++++++++
+ drivers/apple_embedded/SCsub                  |  30 +-
+ drivers/apple_embedded/apple_embedded.mm      |   2 +
+ .../display_layer_apple_embedded.h            |   3 +
+ .../display_server_apple_embedded.h           |  10 +-
+ .../display_server_apple_embedded.mm          |  95 ++-
+ .../godot_keyboard_input_view.mm              |   8 +-
+ .../apple_embedded/godot_view_controller.mm   |  26 +-
+ drivers/apple_embedded/os_apple_embedded.h    |   2 +-
+ drivers/apple_embedded/os_apple_embedded.mm   |  82 ++-
+ drivers/gles3/rasterizer_gles3.cpp            |  44 +-
+ drivers/gles3/rasterizer_gles3.h              |  10 +-
+ .../metal/rendering_context_driver_metal.cpp  |  15 +-
+ .../metal/rendering_context_driver_metal.h    |   7 +-
+ drivers/sdl/SCsub                             |   2 +
+ main/main.cpp                                 |   9 +
+ platform/ios/SCsub                            |  59 +-
+ platform/ios/api/api.cpp                      |  15 +
+ platform/ios/api/api.h                        |   2 +
+ platform/ios/detect.py                        |  71 +-
+ platform/ios/display_layer_ios.mm             | 106 +--
+ platform/ios/libgodot_ios.mm                  |  80 +++
+ platform/ios/os_ios.mm                        |   9 +
+ platform/ios/platform_gl.h                    |  10 +
+ platform/macos/SCsub                          |   7 +-
+ .../api.cpp}                                  |  41 +-
+ .../macos/api/api.h                           |  29 +-
+ platform/macos/display_server_macos.mm        |  52 +-
+ .../macos/display_server_macos_embedded.h     |   3 +
+ .../macos/display_server_macos_embedded.mm    |  28 +-
+ platform/macos/embedded_gl_manager.h          |   2 +
+ platform/macos/embedded_gl_manager.mm         |  17 +-
+ platform/macos/gl_manager_macos_angle.h       |   2 +-
+ platform/macos/os_macos.h                     |  10 +
+ platform/macos/os_macos.mm                    |  60 ++
+ platform/visionos/api/api.cpp                 |   6 +
+ platform/visionos/api/api.h                   |   3 +
+ platform_methods.py                           |   2 +-
+ servers/display/display_server_embedded.cpp   |   6 +-
+ .../renderer_rd/effects/metal_fx.cpp          |   2 +-
+ .../render_forward_clustered.cpp              |   4 +-
+ .../storage_rd/render_scene_buffers_rd.h      |   2 +-
+ thirdparty/sdl/core/ios/SDL_iosdevice.m       |  36 +
+ thirdparty/sdl/hidapi/ios/hid.m               | 197 ++++++
+ 47 files changed, 1659 insertions(+), 312 deletions(-)
+ rename platform/macos/rendering_context_driver_vulkan_macos.h => drivers/apple/rendering_context_driver_vulkan_apple.h (89%)
+ rename drivers/{apple_embedded/rendering_context_driver_vulkan_apple_embedded.mm => apple/rendering_context_driver_vulkan_apple.mm} (70%)
+ create mode 100644 drivers/apple/rendering_native_surface_apple.h
+ create mode 100644 drivers/apple/rendering_native_surface_apple.mm
+ create mode 100644 platform/ios/libgodot_ios.mm
+ rename platform/macos/{rendering_context_driver_vulkan_macos.mm => api/api.cpp} (63%)
+ rename drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.h => platform/macos/api/api.h (77%)
+ create mode 100644 thirdparty/sdl/core/ios/SDL_iosdevice.m
+ create mode 100644 thirdparty/sdl/hidapi/ios/hid.m
+
+diff --git a/platform/macos/rendering_context_driver_vulkan_macos.h b/drivers/apple/rendering_context_driver_vulkan_apple.h
+similarity index 89%
+rename from platform/macos/rendering_context_driver_vulkan_macos.h
+rename to drivers/apple/rendering_context_driver_vulkan_apple.h
+index a91ae3537e8f7e1b7650d361b0d477fa302854e9..97341d6f184ee2d08c5e914ff6da1e534cc40a74 100644
+--- a/platform/macos/rendering_context_driver_vulkan_macos.h
++++ b/drivers/apple/rendering_context_driver_vulkan_apple.h
+@@ -1,5 +1,5 @@
+ /**************************************************************************/
+-/*  rendering_context_driver_vulkan_macos.h                               */
++/*  rendering_context_driver_vulkan_apple.h                               */
+ /**************************************************************************/
+ /*                         This file is part of:                          */
+ /*                             GODOT ENGINE                               */
+@@ -36,20 +36,20 @@
+ 
+ #import <QuartzCore/CAMetalLayer.h>
+ 
+-class RenderingContextDriverVulkanMacOS : public RenderingContextDriverVulkan {
++class RenderingContextDriverVulkanApple : public RenderingContextDriverVulkan {
+ private:
+ 	virtual const char *_get_platform_surface_extension() const override final;
+ 
+ protected:
+-	SurfaceID surface_create(const void *p_platform_data) override final;
++	virtual SurfaceID surface_create(Ref<RenderingNativeSurface> p_native_surface) override final;
+ 
+ public:
+ 	struct WindowPlatformData {
+ 		CAMetalLayer *const *layer_ptr;
+ 	};
+ 
+-	RenderingContextDriverVulkanMacOS();
+-	~RenderingContextDriverVulkanMacOS();
++	RenderingContextDriverVulkanApple();
++	~RenderingContextDriverVulkanApple();
+ };
+ 
+ #endif // VULKAN_ENABLED
+diff --git a/drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.mm b/drivers/apple/rendering_context_driver_vulkan_apple.mm
+similarity index 70%
+rename from drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.mm
+rename to drivers/apple/rendering_context_driver_vulkan_apple.mm
+index f25931377663a96fcffc636d93c6eff61aff2341..d0d97731f531f66e94feb8a55cc457ed45b3956b 100644
+--- a/drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.mm
++++ b/drivers/apple/rendering_context_driver_vulkan_apple.mm
+@@ -1,5 +1,5 @@
+ /**************************************************************************/
+-/*  rendering_context_driver_vulkan_apple_embedded.mm                     */
++/*  rendering_context_driver_vulkan_apple.mm                              */
+ /**************************************************************************/
+ /*                         This file is part of:                          */
+ /*                             GODOT ENGINE                               */
+@@ -28,42 +28,45 @@
+ /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+ /**************************************************************************/
+ 
+-#import "rendering_context_driver_vulkan_apple_embedded.h"
++#import "rendering_context_driver_vulkan_apple.h"
+ 
++#include "drivers/apple/rendering_native_surface_apple.h"
++
++#ifdef __APPLE__
+ #ifdef VULKAN_ENABLED
+ 
+-#ifdef USE_VOLK
+-#include <volk.h>
+-#else
+-#include <vulkan/vulkan_metal.h>
+-#endif
++#include "drivers/vulkan/godot_vulkan.h"
++#include "drivers/vulkan/rendering_native_surface_vulkan.h"
+ 
+-const char *RenderingContextDriverVulkanAppleEmbedded::_get_platform_surface_extension() const {
++const char *RenderingContextDriverVulkanApple::_get_platform_surface_extension() const {
+ 	return VK_EXT_METAL_SURFACE_EXTENSION_NAME;
+ }
+ 
+-RenderingContextDriver::SurfaceID RenderingContextDriverVulkanAppleEmbedded::surface_create(const void *p_platform_data) {
+-	const WindowPlatformData *wpd = (const WindowPlatformData *)(p_platform_data);
++RenderingContextDriver::SurfaceID RenderingContextDriverVulkanApple::surface_create(Ref<RenderingNativeSurface> p_native_surface) {
++	Ref<RenderingNativeSurfaceApple> apple_native_surface = Object::cast_to<RenderingNativeSurfaceApple>(*p_native_surface);
++	ERR_FAIL_COND_V(apple_native_surface.is_null(), SurfaceID());
+ 
+ 	VkMetalSurfaceCreateInfoEXT create_info = {};
+ 	create_info.sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT;
+-	create_info.pLayer = *wpd->layer_ptr;
++	create_info.pLayer = (__bridge CAMetalLayer *)(void *)apple_native_surface->get_layer();
+ 
+ 	VkSurfaceKHR vk_surface = VK_NULL_HANDLE;
+ 	VkResult err = vkCreateMetalSurfaceEXT(instance_get(), &create_info, get_allocation_callbacks(VK_OBJECT_TYPE_SURFACE_KHR), &vk_surface);
+ 	ERR_FAIL_COND_V(err != VK_SUCCESS, SurfaceID());
+ 
+-	Surface *surface = memnew(Surface);
+-	surface->vk_surface = vk_surface;
+-	return SurfaceID(surface);
++	Ref<RenderingNativeSurfaceVulkan> vulkan_native_surface = RenderingNativeSurfaceVulkan::create(vk_surface);
++	RenderingContextDriver::SurfaceID result = RenderingContextDriverVulkan::surface_create(vulkan_native_surface);
++
++	return result;
+ }
+ 
+-RenderingContextDriverVulkanAppleEmbedded::RenderingContextDriverVulkanAppleEmbedded() {
++RenderingContextDriverVulkanApple::RenderingContextDriverVulkanApple() {
+ 	// Does nothing.
+ }
+ 
+-RenderingContextDriverVulkanAppleEmbedded::~RenderingContextDriverVulkanAppleEmbedded() {
++RenderingContextDriverVulkanApple::~RenderingContextDriverVulkanApple() {
+ 	// Does nothing.
+ }
+ 
+ #endif // VULKAN_ENABLED
++#endif // __APPLE__
+diff --git a/drivers/apple/rendering_native_surface_apple.h b/drivers/apple/rendering_native_surface_apple.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4c30a08475018990bd24dc7ef3598d063add6c8b
+--- /dev/null
++++ b/drivers/apple/rendering_native_surface_apple.h
+@@ -0,0 +1,59 @@
++/**************************************************************************/
++/*  rendering_native_surface_apple.h                                      */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#pragma once
++
++#include "core/variant/native_ptr.h"
++#include "servers/rendering/rendering_native_surface.h"
++
++class RenderingNativeSurfaceApple : public RenderingNativeSurface {
++	GDCLASS(RenderingNativeSurfaceApple, RenderingNativeSurface);
++
++public:
++	// TODO: Remove workaround when SwiftGodot starts to support const void * arguments.
++	static Ref<RenderingNativeSurfaceApple> create_api(/* GDExtensionConstPtr<const void> */ uint64_t p_layer);
++
++	static Ref<RenderingNativeSurfaceApple> create(void *p_layer);
++
++	uint64_t get_layer();
++
++	RenderingContextDriver *create_rendering_context(const String &p_driver_name) override;
++	GLManager *create_gl_manager(const String &p_driver_name) override;
++
++	void *get_native_id() const override;
++
++	RenderingNativeSurfaceApple();
++	~RenderingNativeSurfaceApple();
++
++private:
++	static void _bind_methods();
++
++	void *layer = nullptr;
++};
+diff --git a/drivers/apple/rendering_native_surface_apple.mm b/drivers/apple/rendering_native_surface_apple.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..20d482983ed16e4d0971a2b62db70668cb57243d
+--- /dev/null
++++ b/drivers/apple/rendering_native_surface_apple.mm
+@@ -0,0 +1,661 @@
++/**************************************************************************/
++/*  rendering_native_surface_apple.mm                                     */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "rendering_native_surface_apple.h"
++
++#import "drivers/apple/rendering_context_driver_vulkan_apple.h"
++#include "drivers/gles3/rasterizer_gles3.h"
++#include "drivers/gles3/storage/texture_storage.h"
++#include "drivers/metal/rendering_context_driver_metal.h"
++#include "servers/rendering/gl_manager.h"
++
++#import <QuartzCore/CAMetalLayer.h>
++
++#if defined(GLES3_ENABLED)
++#import <QuartzCore/QuartzCore.h>
++
++#if defined(IOS_ENABLED)
++#import <OpenGLES/EAGL.h>
++#import <OpenGLES/EAGLDrawable.h>
++#import <OpenGLES/ES1/gl.h>
++#import <OpenGLES/ES1/glext.h>
++#endif
++
++#if defined(MACOS_ENABLED)
++#import <AppKit/AppKit.h>
++#import <ApplicationServices/ApplicationServices.h>
++#import <CoreVideo/CoreVideo.h>
++#import <OpenGL/OpenGL.h>
++#include <dlfcn.h>
++
++GODOT_CLANG_WARNING_PUSH_AND_IGNORE("-Wdeprecated-declarations") // OpenGL is deprecated in macOS 10.14.
++#endif
++
++#if defined(MACOS_ENABLED)
++typedef CGLContextObj (*CGLGetCurrentContextPtr)(void);
++typedef CGLError (*CGLTexImageIOSurface2DPtr)(CGLContextObj ctx, GLenum target, GLenum internal_format,
++		GLsizei width, GLsizei height, GLenum format, GLenum type, IOSurfaceRef ioSurface, GLuint plane);
++typedef const char *(*CGLErrorStringPtr)(CGLError);
++#endif
++
++#if defined(MACOS_ENABLED)
++static constexpr uint32_t MACOS_BUFFER_COUNT = 3;
++static constexpr GLint MACOS_MAX_BACKING_SIZE = 16384;
++
++struct MacOSFrameBuffer {
++	IOSurfaceRef surface = nullptr;
++	GLuint colorTexture = 0;
++	GLuint framebuffer = 0;
++};
++#endif
++
++#if defined(EGL_STATIC)
++#include "drivers/egl/gl_manager_embedded_angle.h"
++#endif
++#endif
++
++#include "rendering_native_surface_apple.h"
++
++#include "core/os/os.h"
++#include "drivers/gles3/storage/texture_storage.h"
++#include "drivers/metal/rendering_context_driver_metal.h"
++#include "servers/rendering/gl_manager.h"
++
++#if defined(GLES3_ENABLED)
++
++#include "drivers/egl/gl_manager_embedded_angle.h"
++
++#import "platform/ios/os_ios.h"
++
++struct WindowData {
++	GLint backingWidth = 0;
++	GLint backingHeight = 0;
++	GLuint viewRenderbuffer = 0;
++	GLuint viewFramebuffer = 0;
++	GLuint depthRenderbuffer = 0;
++#if defined(IOS_ENABLED)
++	CAEAGLLayer *layer = nullptr;
++#endif
++#if defined(MACOS_ENABLED)
++	CALayer *layer = nullptr;
++	MacOSFrameBuffer framebuffers[MACOS_BUFFER_COUNT];
++	uint32_t currentFramebuffer = 0;
++	bool framebuffersValid = false;
++#endif
++};
++
++#define GL_ERR(expr) \
++	{ \
++		expr; \
++		GLenum err = glGetError(); \
++		if (err) { \
++			NSLog(@"%s:%s: %x error", __FUNCTION__, #expr, err); \
++		} \
++	}
++
++class GLManagerApple : public GLManager {
++	DisplayServerEnums::WindowID current_window = -1;
++
++public:
++	virtual Error initialize(void *p_native_display = nullptr) override;
++	virtual Error open_display(void *p_native_display = nullptr) override { return OK; }
++	virtual Error window_create(DisplayServerEnums::WindowID p_id, Ref<RenderingNativeSurface> p_native_surface, int p_width, int p_height) override;
++	virtual void window_resize(DisplayServerEnums::WindowID p_id, int p_width, int p_height) override;
++	virtual void window_make_current(DisplayServerEnums::WindowID p_id) override;
++	virtual Size2i window_get_size(DisplayServerEnums::WindowID p_id) const override;
++	virtual void release_current() override {}
++	virtual void swap_buffers() override;
++	virtual void window_destroy(DisplayServerEnums::WindowID p_id) override;
++	void deinitialize();
++
++	virtual void set_use_vsync(bool p_use) override {}
++	virtual bool is_using_vsync() const override { return false; }
++	virtual bool validate_driver() const override { return true; }
++
++	virtual int window_get_render_target(DisplayServerEnums::WindowID p_window_id) const override;
++	virtual int window_get_color_texture(DisplayServerEnums::WindowID p_id) const override { return 0; }
++
++	virtual ~GLManagerApple() {
++		deinitialize();
++	}
++
++protected:
++	Error create_framebuffer(DisplayServerEnums::WindowID p_id, void *p_layer, int p_width, int p_height);
++#if defined(MACOS_ENABLED)
++	void destroy_framebuffers(WindowData &p_gles_data, bool p_clear_layer_contents);
++#endif
++
++private:
++	HashMap<DisplayServerEnums::WindowID, WindowData> windows;
++#if defined(IOS_ENABLED)
++	EAGLContext *context = nullptr;
++#elif defined(MACOS_ENABLED)
++	NSOpenGLContext *context = nullptr;
++	bool framework_loaded = false;
++	CGLGetCurrentContextPtr cgl_get_current_context = nullptr;
++	CGLTexImageIOSurface2DPtr cgl_tex_image_iosurface_2d = nullptr;
++	CGLErrorStringPtr cgl_error_string = nullptr;
++
++	Error load_opengl_framework();
++#endif
++};
++
++#if defined(MACOS_ENABLED)
++Error GLManagerApple::load_opengl_framework() {
++	if (framework_loaded) {
++		return OK;
++	}
++
++	NSBundle *framework = [NSBundle bundleWithIdentifier:@"com.apple.opengl"];
++	ERR_FAIL_COND_V_MSG(framework == nil || ![framework load], ERR_CANT_CREATE, "Failed to load OpenGL framework.");
++
++	void *library_handle = dlopen([framework.executablePath UTF8String], RTLD_NOW);
++	ERR_FAIL_NULL_V_MSG(library_handle, ERR_CANT_CREATE, "Failed to open OpenGL framework.");
++
++	cgl_get_current_context = (CGLGetCurrentContextPtr)dlsym(library_handle, "CGLGetCurrentContext");
++	cgl_tex_image_iosurface_2d = (CGLTexImageIOSurface2DPtr)dlsym(library_handle, "CGLTexImageIOSurface2D");
++	cgl_error_string = (CGLErrorStringPtr)dlsym(library_handle, "CGLErrorString");
++	framework_loaded = cgl_get_current_context && cgl_tex_image_iosurface_2d && cgl_error_string;
++	ERR_FAIL_COND_V_MSG(!framework_loaded, ERR_CANT_CREATE, "Failed to load OpenGL IOSurface symbols.");
++
++	return OK;
++}
++#endif
++
++Error GLManagerApple::initialize(void *p_native_display) {
++#if defined(IOS_ENABLED)
++	// Create GL ES 3 context
++	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && context == nullptr) {
++		context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
++		ERR_FAIL_COND_V_MSG(!context, FAILED, "Failed to create OpenGL ES 3.0 context!");
++	}
++
++	if (![EAGLContext setCurrentContext:context]) {
++		ERR_FAIL_V_MSG(FAILED, "Unable to set current EAGLContext");
++	}
++#elif defined(MACOS_ENABLED)
++	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && context == nullptr) {
++		NSOpenGLPixelFormatAttribute attributes[] = {
++			NSOpenGLPFADoubleBuffer,
++			NSOpenGLPFAClosestPolicy,
++			NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion3_2Core,
++			NSOpenGLPFAColorSize, 32,
++			NSOpenGLPFADepthSize, 24,
++			NSOpenGLPFAStencilSize, 8,
++			0
++		};
++
++		NSOpenGLPixelFormat *pixel_format = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes];
++		ERR_FAIL_COND_V_MSG(!pixel_format, FAILED, "Failed to create NSOpenGLPixelFormat!");
++
++		context = [[NSOpenGLContext alloc] initWithFormat:pixel_format shareContext:nil];
++		ERR_FAIL_COND_V_MSG(!context, FAILED, "Failed to create NSOpenGLContext!");
++	}
++
++	Error framework_err = load_opengl_framework();
++	ERR_FAIL_COND_V(framework_err != OK, framework_err);
++
++	[context makeCurrentContext];
++#endif
++	return OK;
++}
++
++Size2i GLManagerApple::window_get_size(DisplayServerEnums::WindowID p_id) const {
++	ERR_FAIL_COND_V(!windows.has(p_id), Size2i());
++	const WindowData &gles_data = windows[p_id];
++#if defined(MACOS_ENABLED)
++	return Size2i(gles_data.backingWidth, gles_data.backingHeight);
++#else
++	return Size2i(gles_data.layer.bounds.size.width, gles_data.layer.bounds.size.height);
++#endif
++}
++
++void GLManagerApple::window_resize(DisplayServerEnums::WindowID p_id, int p_width, int p_height) {
++	ERR_FAIL_COND(!windows.has(p_id));
++	WindowData &gles_data = windows[p_id];
++#if defined(IOS_ENABLED)
++	GL_ERR([EAGLContext setCurrentContext:context]);
++	CAEAGLLayer *layer = gles_data.layer;
++	window_destroy(p_id);
++	create_framebuffer(p_id, (__bridge void *)layer, p_width, p_height);
++#elif defined(MACOS_ENABLED)
++	GL_ERR([context makeCurrentContext]);
++	destroy_framebuffers(gles_data, false);
++	Error err = create_framebuffer(p_id, (__bridge void *)gles_data.layer, p_width, p_height);
++	ERR_FAIL_COND_MSG(err != OK, "Failed to resize macOS OpenGL framebuffer.");
++#endif
++}
++
++void GLManagerApple::window_make_current(DisplayServerEnums::WindowID p_id) {
++	ERR_FAIL_COND(!windows.has(p_id));
++	WindowData &gles_data = windows[p_id];
++#if defined(IOS_ENABLED)
++	GL_ERR([EAGLContext setCurrentContext:context]);
++	GL_ERR(glBindFramebufferOES(GL_FRAMEBUFFER_OES, gles_data.viewFramebuffer));
++	current_window = p_id;
++#elif defined(MACOS_ENABLED)
++	GL_ERR([context makeCurrentContext]);
++	if (gles_data.framebuffersValid) {
++		GL_ERR(glBindFramebuffer(GL_FRAMEBUFFER, gles_data.viewFramebuffer));
++	}
++	current_window = p_id;
++#endif
++}
++
++void GLManagerApple::swap_buffers() {
++	ERR_FAIL_COND(!windows.has(current_window));
++	WindowData &gles_data = windows[current_window];
++#if defined(IOS_ENABLED)
++	GL_ERR([EAGLContext setCurrentContext:context]);
++	GL_ERR(glBindRenderbufferOES(GL_RENDERBUFFER_OES, gles_data.viewRenderbuffer));
++	GL_ERR([context presentRenderbuffer:GL_RENDERBUFFER_OES]);
++#elif defined(MACOS_ENABLED)
++	GL_ERR([context makeCurrentContext]);
++	if (gles_data.framebuffersValid) {
++		GL_ERR(glBindFramebuffer(GL_FRAMEBUFFER, gles_data.viewFramebuffer));
++	}
++	[context flushBuffer];
++	GL_ERR(glFlush());
++	if (gles_data.framebuffersValid) {
++		[CATransaction begin];
++		[CATransaction setDisableActions:YES];
++		gles_data.layer.contents = (__bridge id)gles_data.framebuffers[gles_data.currentFramebuffer].surface;
++		[CATransaction commit];
++
++		gles_data.currentFramebuffer = (gles_data.currentFramebuffer + 1) % MACOS_BUFFER_COUNT;
++		gles_data.viewFramebuffer = gles_data.framebuffers[gles_data.currentFramebuffer].framebuffer;
++		GL_ERR(glBindFramebuffer(GL_FRAMEBUFFER, gles_data.viewFramebuffer));
++	}
++#endif
++}
++
++void GLManagerApple::deinitialize() {
++#if defined(IOS_ENABLED)
++	if ([EAGLContext currentContext] == context) {
++		[EAGLContext setCurrentContext:nil];
++	}
++
++	if (context) {
++		context = nil;
++	}
++#elif defined(MACOS_ENABLED)
++	if ([NSOpenGLContext currentContext] == context) {
++		[NSOpenGLContext clearCurrentContext];
++	}
++
++	if (context) {
++		[context clearDrawable];
++		context = nil;
++	}
++#endif
++}
++
++Error GLManagerApple::window_create(DisplayServerEnums::WindowID p_id, Ref<RenderingNativeSurface> p_native_surface, int p_width, int p_height) {
++#if defined(IOS_ENABLED)
++	NSLog(@"GLESContextApple::create_framebuffer surface");
++	CAEAGLLayer *layer = nullptr;
++	Ref<RenderingNativeSurfaceApple> apple_surface = Object::cast_to<RenderingNativeSurfaceApple>(*p_native_surface);
++	if (apple_surface.is_valid()) {
++		layer = (__bridge CAEAGLLayer *)(void *)apple_surface->get_layer();
++	}
++	ERR_FAIL_COND_V_MSG(layer == nullptr, ERR_CANT_CREATE, "Unable to create GL window");
++
++	return create_framebuffer(p_id, (__bridge void *)layer, p_width, p_height);
++#elif defined(MACOS_ENABLED)
++#ifdef GLES3_ENABLED
++#ifdef GLAD_ENABLED
++	RasterizerGLES3::preloadGL(nullptr);
++#endif
++#endif
++	NSLog(@"GLESContextApple::create_framebuffer surface");
++	CALayer *layer = nullptr;
++	Ref<RenderingNativeSurfaceApple> apple_surface = Object::cast_to<RenderingNativeSurfaceApple>(*p_native_surface);
++	if (apple_surface.is_valid()) {
++		layer = (__bridge CALayer *)(void *)apple_surface->get_layer();
++	}
++	ERR_FAIL_COND_V_MSG(layer == nullptr, ERR_CANT_CREATE, "Unable to create GL window");
++
++	return create_framebuffer(p_id, (__bridge void *)layer, p_width, p_height);
++#else
++	return FAILED;
++#endif
++}
++
++Error GLManagerApple::create_framebuffer(DisplayServerEnums::WindowID p_id, void *p_layer, int p_width, int p_height) {
++	WindowData &gles_data = windows[p_id];
++#if defined(IOS_ENABLED)
++	NSLog(@"GLESContextApple::create_framebuffer layer");
++	GL_ERR([EAGLContext setCurrentContext:context]);
++	gles_data.layer = (__bridge CAEAGLLayer *)p_layer;
++
++	GL_ERR(glGenFramebuffersOES(1, &gles_data.viewFramebuffer));
++	GL_ERR(glGenRenderbuffersOES(1, &gles_data.viewRenderbuffer));
++
++	GL_ERR(glBindFramebufferOES(GL_FRAMEBUFFER_OES, gles_data.viewFramebuffer));
++	GL_ERR(glBindRenderbufferOES(GL_RENDERBUFFER_OES, gles_data.viewRenderbuffer));
++	// This call associates the storage for the current render buffer with the EAGLDrawable (our CAself)
++	// allowing us to draw into a buffer that will later be rendered to screen wherever the layer is (which corresponds with our view).
++	[CATransaction flush];
++	GL_ERR([context renderbufferStorage:GL_RENDERBUFFER_OES fromDrawable:gles_data.layer]);
++	GL_ERR(glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_RENDERBUFFER_OES, gles_data.viewRenderbuffer));
++
++	GL_ERR(glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES, GL_RENDERBUFFER_WIDTH_OES, &gles_data.backingWidth));
++	GL_ERR(glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES, GL_RENDERBUFFER_HEIGHT_OES, &gles_data.backingHeight));
++
++	// For this sample, we also need a depth buffer, so we'll create and attach one via another renderbuffer.
++	GL_ERR(glGenRenderbuffersOES(1, &gles_data.depthRenderbuffer));
++	GL_ERR(glBindRenderbufferOES(GL_RENDERBUFFER_OES, gles_data.depthRenderbuffer));
++	GL_ERR(glRenderbufferStorageOES(GL_RENDERBUFFER_OES, GL_DEPTH_COMPONENT16_OES, gles_data.backingWidth, gles_data.backingHeight));
++	GL_ERR(glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, gles_data.depthRenderbuffer));
++
++	if (glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) != GL_FRAMEBUFFER_COMPLETE_OES) {
++		NSLog(@"failed to make complete framebuffer object %x", glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES));
++		return FAILED;
++	}
++
++	return OK;
++#elif defined(MACOS_ENABLED)
++	NSLog(@"GLESContextApple::create_framebuffer layer");
++	GL_ERR([context makeCurrentContext]);
++	gles_data.layer = (__bridge CALayer *)p_layer;
++	ERR_FAIL_NULL_V_MSG(gles_data.layer, ERR_CANT_CREATE, "Unable to create GL window from null layer.");
++	gles_data.layer.contentsGravity = kCAGravityResize;
++	gles_data.layer.magnificationFilter = kCAFilterNearest;
++	gles_data.layer.minificationFilter = kCAFilterNearest;
++	gles_data.layer.needsDisplayOnBoundsChange = NO;
++	gles_data.layer.actions = @{ @"contents" : [NSNull null] };
++	gles_data.framebuffersValid = false;
++
++	gles_data.backingWidth = p_width;
++	gles_data.backingHeight = p_height;
++	if (gles_data.backingWidth <= 0 || gles_data.backingHeight <= 0) {
++		CGFloat contents_scale = gles_data.layer.contentsScale > 0.0 ? gles_data.layer.contentsScale : 1.0;
++		gles_data.backingWidth = (GLint)(gles_data.layer.bounds.size.width * contents_scale);
++		gles_data.backingHeight = (GLint)(gles_data.layer.bounds.size.height * contents_scale);
++	}
++	if (gles_data.backingWidth <= 0) {
++		gles_data.backingWidth = 1;
++	}
++	if (gles_data.backingHeight <= 0) {
++		gles_data.backingHeight = 1;
++	}
++	GLint max_renderbuffer_size = 0;
++	GL_ERR(glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_renderbuffer_size));
++	GLint max_backing_size = MIN(MACOS_MAX_BACKING_SIZE, max_renderbuffer_size);
++	ERR_FAIL_COND_V_MSG(max_backing_size <= 0 || gles_data.backingWidth > max_backing_size || gles_data.backingHeight > max_backing_size, ERR_CANT_CREATE,
++			vformat("Invalid macOS OpenGL framebuffer size: width=%d, height=%d, max=%d", gles_data.backingWidth, gles_data.backingHeight, max_backing_size));
++
++	GL_ERR(glGenRenderbuffers(1, &gles_data.depthRenderbuffer));
++	GL_ERR(glBindRenderbuffer(GL_RENDERBUFFER, gles_data.depthRenderbuffer));
++	GL_ERR(glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, gles_data.backingWidth, gles_data.backingHeight));
++
++	for (uint32_t i = 0; i < MACOS_BUFFER_COUNT; i++) {
++		MacOSFrameBuffer &fb = gles_data.framebuffers[i];
++
++		NSDictionary *surfaceProps = @{
++			(NSString *)kIOSurfaceWidth : @(gles_data.backingWidth),
++			(NSString *)kIOSurfaceHeight : @(gles_data.backingHeight),
++			(NSString *)kIOSurfaceBytesPerElement : @(4),
++			(NSString *)kIOSurfacePixelFormat : @(kCVPixelFormatType_32BGRA),
++		};
++		fb.surface = IOSurfaceCreate((__bridge CFDictionaryRef)surfaceProps);
++		if (fb.surface == nullptr) {
++			ERR_PRINT(vformat("Failed to create IOSurface: width=%d, height=%d", gles_data.backingWidth, gles_data.backingHeight));
++			destroy_framebuffers(gles_data, false);
++			return ERR_CANT_CREATE;
++		}
++
++		GL_ERR(glGenTextures(1, &fb.colorTexture));
++		GL_ERR(glBindTexture(GL_TEXTURE_RECTANGLE, fb.colorTexture));
++		GL_ERR(glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
++		GL_ERR(glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
++		GL_ERR(glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
++		GL_ERR(glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
++
++		CGLError cgl_err = cgl_tex_image_iosurface_2d(cgl_get_current_context(),
++				GL_TEXTURE_RECTANGLE,
++				GL_RGBA,
++				gles_data.backingWidth,
++				gles_data.backingHeight,
++				GL_BGRA,
++				GL_UNSIGNED_INT_8_8_8_8_REV,
++				fb.surface,
++				0);
++		if (cgl_err != kCGLNoError) {
++			String err_string = String(cgl_error_string(cgl_err));
++			ERR_PRINT(vformat("CGLTexImageIOSurface2D failed (%d): %s", cgl_err, err_string));
++			destroy_framebuffers(gles_data, false);
++			return ERR_CANT_CREATE;
++		}
++
++		GL_ERR(glGenFramebuffers(1, &fb.framebuffer));
++		GL_ERR(glBindFramebuffer(GL_FRAMEBUFFER, fb.framebuffer));
++		GL_ERR(glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE, fb.colorTexture, 0));
++		GL_ERR(glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, gles_data.depthRenderbuffer));
++
++		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
++			NSLog(@"failed to make complete framebuffer object %x", glCheckFramebufferStatus(GL_FRAMEBUFFER));
++			destroy_framebuffers(gles_data, false);
++			return FAILED;
++		}
++	}
++
++	gles_data.currentFramebuffer = 0;
++	gles_data.framebuffersValid = true;
++	gles_data.viewFramebuffer = gles_data.framebuffers[gles_data.currentFramebuffer].framebuffer;
++
++	GL_ERR(glBindFramebuffer(GL_FRAMEBUFFER, gles_data.viewFramebuffer));
++	GL_ERR(glBindTexture(GL_TEXTURE_RECTANGLE, 0));
++
++	return OK;
++#else
++	return FAILED;
++#endif
++}
++
++#if defined(MACOS_ENABLED)
++void GLManagerApple::destroy_framebuffers(WindowData &p_gles_data, bool p_clear_layer_contents) {
++	p_gles_data.framebuffersValid = false;
++	p_gles_data.viewFramebuffer = 0;
++
++	for (uint32_t i = 0; i < MACOS_BUFFER_COUNT; i++) {
++		MacOSFrameBuffer &fb = p_gles_data.framebuffers[i];
++
++		if (fb.framebuffer) {
++			GL_ERR(glDeleteFramebuffers(1, &fb.framebuffer));
++			fb.framebuffer = 0;
++		}
++
++		if (fb.colorTexture) {
++			GL_ERR(glDeleteTextures(1, &fb.colorTexture));
++			fb.colorTexture = 0;
++		}
++
++		if (fb.surface) {
++			IOSurfaceRef old_surface = fb.surface;
++			fb.surface = nullptr;
++			CFRelease(old_surface);
++		}
++	}
++
++	if (p_gles_data.depthRenderbuffer) {
++		GL_ERR(glDeleteRenderbuffers(1, &p_gles_data.depthRenderbuffer));
++		p_gles_data.depthRenderbuffer = 0;
++	}
++
++	if (p_clear_layer_contents && p_gles_data.layer) {
++		[CATransaction begin];
++		[CATransaction setDisableActions:YES];
++		p_gles_data.layer.contents = nil;
++		[CATransaction commit];
++	}
++
++	p_gles_data.currentFramebuffer = 0;
++}
++#endif
++
++// Clean up any buffers we have allocated.
++void GLManagerApple::window_destroy(DisplayServerEnums::WindowID p_id) {
++	ERR_FAIL_COND(!windows.has(p_id));
++	WindowData &gles_data = windows[p_id];
++#if defined(IOS_ENABLED)
++	GL_ERR([EAGLContext setCurrentContext:context]);
++	GL_ERR(glDeleteFramebuffersOES(1, &gles_data.viewFramebuffer));
++	gles_data.viewFramebuffer = 0;
++	GL_ERR(glDeleteRenderbuffersOES(1, &gles_data.viewRenderbuffer));
++	gles_data.viewRenderbuffer = 0;
++
++	if (gles_data.depthRenderbuffer) {
++		GL_ERR(glDeleteRenderbuffersOES(1, &gles_data.depthRenderbuffer));
++		gles_data.depthRenderbuffer = 0;
++	}
++#elif defined(MACOS_ENABLED)
++	GL_ERR([context makeCurrentContext]);
++	destroy_framebuffers(gles_data, true);
++#endif
++	if (current_window == p_id) {
++		current_window = DisplayServerEnums::INVALID_WINDOW_ID;
++	}
++	windows.erase(p_id);
++}
++
++int GLManagerApple::window_get_render_target(DisplayServerEnums::WindowID p_id) const {
++	ERR_FAIL_COND_V(!windows.has(p_id), 0);
++	const WindowData &gles_data = windows[p_id];
++	return gles_data.viewFramebuffer;
++}
++
++#endif // GLES3_ENABLED
++
++void RenderingNativeSurfaceApple::_bind_methods() {
++	ClassDB::bind_static_method("RenderingNativeSurfaceApple", D_METHOD("create", "layer"), &RenderingNativeSurfaceApple::create_api);
++	ClassDB::bind_method(D_METHOD("get_layer"), &RenderingNativeSurfaceApple::get_layer);
++}
++
++Ref<RenderingNativeSurfaceApple> RenderingNativeSurfaceApple::create_api(/* GDExtensionConstPtr<const void> */ uint64_t p_layer) {
++	return RenderingNativeSurfaceApple::create((void *)p_layer /* .operator const void *() */);
++}
++
++Ref<RenderingNativeSurfaceApple> RenderingNativeSurfaceApple::create(void *p_layer) {
++	Ref<RenderingNativeSurfaceApple> result;
++	if (!p_layer) {
++		String rendering_driver = OS::get_singleton()->get_current_rendering_driver_name();
++		CALayer *__block myLayer = nil;
++		dispatch_sync(dispatch_get_main_queue(), ^{
++#if defined(GLES3_ENABLED)
++			if (rendering_driver == "opengl3") {
++#if defined(IOS_ENABLED)
++				myLayer = [[CAEAGLLayer alloc] init];
++#elif defined(MACOS_ENABLED)
++				myLayer = [[CALayer alloc] init];
++#endif
++			}
++#endif
++
++			if (rendering_driver == "metal" || rendering_driver == "vulkan") {
++				myLayer = [[CAMetalLayer alloc] init];
++			}
++		});
++		if (!myLayer) {
++			return result;
++		}
++		p_layer = (void *)CFBridgingRetain(myLayer);
++	} else {
++		p_layer = (void *)CFBridgingRetain((__bridge CALayer *)p_layer);
++	}
++
++	result.instantiate();
++	result->layer = p_layer;
++	return result;
++}
++
++uint64_t RenderingNativeSurfaceApple::get_layer() {
++	return (uint64_t)layer;
++}
++
++void *RenderingNativeSurfaceApple::get_native_id() const {
++	return (void *)layer;
++}
++
++RenderingContextDriver *RenderingNativeSurfaceApple::create_rendering_context(const String &p_rendering_driver) {
++#if defined(VULKAN_ENABLED)
++	if (p_rendering_driver == "vulkan") {
++		return memnew(RenderingContextDriverVulkanApple);
++	}
++#endif
++#if defined(METAL_ENABLED)
++	if (p_rendering_driver == "metal") {
++		if (@available(ios 14.0, *)) {
++			return memnew(RenderingContextDriverMetal);
++		}
++	}
++#endif
++	return nullptr;
++}
++
++GLManager *RenderingNativeSurfaceApple::create_gl_manager(const String &p_driver_name) {
++#if defined(GLES3_ENABLED)
++#if defined(EGL_STATIC)
++	if (p_driver_name == "opengl3_angle") {
++		return memnew(GLManagerANGLE_Embedded);
++	}
++#endif
++#if defined(ANGLE_ENABLED)
++	if (p_driver_name == "opengl3_angle") {
++#if defined(IOS_ENABLED) && defined(GLAD_ENABLED)
++		static CharString libegl_framework_path = OS_IOS::get_singleton()->get_library_path("libEGL.framework").utf8();
++		static CharString libglesv2_framework_path = OS_IOS::get_singleton()->get_library_path("libGLESv2.framework").utf8();
++		const char *eg = libegl_framework_path.get_data();
++		const char *gl = libglesv2_framework_path.get_data();
++		gladSetupEGL(1, &eg);
++		gladSetupGLES2(1, &gl);
++#endif
++		return memnew(GLManagerANGLE_Embedded);
++	}
++#endif
++	if (p_driver_name == "opengl3") {
++		return memnew(GLManagerApple);
++	}
++#endif
++	return nullptr;
++}
++
++RenderingNativeSurfaceApple::RenderingNativeSurfaceApple() {
++}
++
++RenderingNativeSurfaceApple::~RenderingNativeSurfaceApple() {
++	if (layer) {
++		CFBridgingRelease(layer);
++	}
++}
++
++#if defined(GLES3_ENABLED) && defined(MACOS_ENABLED)
++GODOT_CLANG_WARNING_POP
++#endif
+diff --git a/drivers/apple_embedded/SCsub b/drivers/apple_embedded/SCsub
+index d9802ab91015531a7ce8343c8d061741dcb38e34..00a9258bb98ba07bda5f0c0aa2fa7bf22ba15d93 100644
+--- a/drivers/apple_embedded/SCsub
++++ b/drivers/apple_embedded/SCsub
+@@ -7,6 +7,27 @@ from platform_methods import setup_swift_builder
+ 
+ Import("env")
+ 
++common_files = [
++    "apple_embedded.mm",
++    "display_server_apple_embedded.mm",
++    "godot_app_delegate_service_apple_embedded.mm",
++    "godot_keyboard_input_view.mm",
++    "godot_renderer.mm",
++    "godot_view_apple_embedded.mm",
++    "godot_view_renderer.mm",
++    "key_mapping_apple_embedded.mm",
++    "main_utilities.mm",
++    "os_apple_embedded.mm",
++    "tts_apple_embedded.mm",
++]
++
++executable_files = [
++    "godot_app_delegate_apple_embedded.mm",
++    "godot_view_controller.mm",
++]
++
++libgodot_files = []
++
+ env_apple_embedded = env.Clone()
+ 
+ # Enable module support
+@@ -30,7 +51,8 @@ env_apple_embedded.Prepend(CPPPATH=[vulkan_dir, vulkan_dir + "/include"])
+ # Use bundled metal-cpp headers
+ env_apple_embedded.Prepend(CPPPATH=["#thirdparty/metal-cpp"])
+ 
+-# Driver source files.
+-# Note: ".swift" files are compiled separately, as a whole module, using `swiftc`.
+-# Only compiling ".mm" files here.
+-env_apple_embedded.add_source_files(env_apple_embedded.drivers_sources, "*.mm")
++# Driver source files
++if env["library_type"] != "executable":
++    env_apple_embedded.add_source_files(env.drivers_sources, common_files + libgodot_files)
++else:
++    env_apple_embedded.add_source_files(env.drivers_sources, common_files + executable_files)
+diff --git a/drivers/apple_embedded/apple_embedded.mm b/drivers/apple_embedded/apple_embedded.mm
+index f5f1132caa293a1f5c253786253560fedf36a0b0..57bab1ef96ef3d34bd61341f9cf3daf60dd85400 100644
+--- a/drivers/apple_embedded/apple_embedded.mm
++++ b/drivers/apple_embedded/apple_embedded.mm
+@@ -170,6 +170,7 @@ void AppleEmbedded::stop_haptic_engine() {
+ }
+ 
+ void AppleEmbedded::alert(const char *p_alert, const char *p_title) {
++#ifndef LIBGODOT_ENABLED
+ 	NSString *title = [NSString stringWithUTF8String:p_title];
+ 	NSString *message = [NSString stringWithUTF8String:p_alert];
+ 
+@@ -182,6 +183,7 @@ void AppleEmbedded::alert(const char *p_alert, const char *p_title) {
+ 	[alert addAction:button];
+ 
+ 	[GDTAppDelegateService.viewController presentViewController:alert animated:YES completion:nil];
++#endif
+ }
+ 
+ String AppleEmbedded::get_model() const {
+diff --git a/drivers/apple_embedded/display_layer_apple_embedded.h b/drivers/apple_embedded/display_layer_apple_embedded.h
+index 552b115a08438199984bcaa868d05cc350cf9f7d..b7cb6a7ed878e6144bd1e55f55f94a0379840eff 100644
+--- a/drivers/apple_embedded/display_layer_apple_embedded.h
++++ b/drivers/apple_embedded/display_layer_apple_embedded.h
+@@ -30,6 +30,8 @@
+ 
+ #pragma once
+ 
++#include "servers/rendering/gl_manager.h"
++
+ #import <QuartzCore/CAMetalLayer.h>
+ 
+ @protocol GDTDisplayLayer <NSObject>
+@@ -38,5 +40,6 @@
+ - (void)stopRenderDisplayLayer;
+ - (void)initializeDisplayLayer;
+ - (void)layoutDisplayLayer;
++- (void)setupContext:(GLManager *)context withSurface:(Ref<RenderingNativeSurface> *)surface;
+ 
+ @end
+diff --git a/drivers/apple_embedded/display_server_apple_embedded.h b/drivers/apple_embedded/display_server_apple_embedded.h
+index c40753f2bb44eee54a3539593ebb2eccbecbdbca..59bf9d1cfae5fb1f39c664ccf9b32cd4a01df8af 100644
+--- a/drivers/apple_embedded/display_server_apple_embedded.h
++++ b/drivers/apple_embedded/display_server_apple_embedded.h
+@@ -38,7 +38,7 @@
+ #include "servers/rendering/rendering_device.h"
+ 
+ #if defined(VULKAN_ENABLED)
+-#import "drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.h"
++#import "drivers/apple/rendering_context_driver_vulkan_apple.h"
+ 
+ #include <drivers/vulkan/godot_vulkan.h>
+ #endif // VULKAN_ENABLED
+@@ -67,6 +67,9 @@ class DisplayServerAppleEmbedded : public DisplayServer {
+ #if defined(RD_ENABLED)
+ 	RenderingContextDriver *rendering_context = nullptr;
+ 	RenderingDevice *rendering_device = nullptr;
++#endif
++#if defined(GLES3_ENABLED)
++	GLManager *gl_manager = nullptr;
+ #endif
+ 	NativeMenu *native_menu = nullptr;
+ 
+@@ -132,12 +135,13 @@ public:
+ 	// MARK: Touches and Apple Pencil
+ 
+ 	void touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_double_click, bool p_long_press);
+-	void touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt);
++	virtual void touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_double_click, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
++	virtual void touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
+ 	void touches_canceled(int p_idx);
+ 
+ 	// MARK: Keyboard
+ 
+-	void key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, NSInteger p_modifier, bool p_pressed, KeyLocation p_location);
++	virtual void key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, BitField<KeyModifierMask> p_modifiers, bool p_pressed, KeyLocation p_location = KeyLocation::UNSPECIFIED, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
+ 	bool is_keyboard_active() const;
+ 
+ 	// MARK: Motion
+diff --git a/drivers/apple_embedded/display_server_apple_embedded.mm b/drivers/apple_embedded/display_server_apple_embedded.mm
+index 9bf86bd7a0fc004c278b5fbb64fb9645c6aa8dd5..c0cfe69ac25dd6e8c7c90f78ec5058a76a619f88 100644
+--- a/drivers/apple_embedded/display_server_apple_embedded.mm
++++ b/drivers/apple_embedded/display_server_apple_embedded.mm
+@@ -34,7 +34,9 @@
+ #include "core/input/input.h"
+ #include "core/io/file_access_pack.h"
+ #include "core/os/os.h"
++#include "drivers/apple/rendering_native_surface_apple.h"
+ #import "drivers/apple_embedded/apple_embedded.h"
++#import "drivers/apple_embedded/display_layer_apple_embedded.h"
+ #import "drivers/apple_embedded/godot_app_delegate_service_apple_embedded.h"
+ #import "drivers/apple_embedded/godot_keyboard_input_view.h"
+ #import "drivers/apple_embedded/godot_view_apple_embedded.h"
+@@ -67,40 +69,34 @@ DisplayServerAppleEmbedded::DisplayServerAppleEmbedded(const String &p_rendering
+ 
+ 	bool has_made_render_compositor_current = false;
+ 
++	Ref<RenderingNativeSurfaceApple> apple_surface;
++
+ #if defined(RD_ENABLED)
+ 	rendering_context = nullptr;
+ 	rendering_device = nullptr;
+ 
+ 	CALayer *layer = nullptr;
+ 
+-	union {
+-#ifdef VULKAN_ENABLED
+-		RenderingContextDriverVulkanAppleEmbedded::WindowPlatformData vulkan;
+-#endif
+-#ifdef METAL_ENABLED
+-		GODOT_CLANG_WARNING_PUSH_AND_IGNORE("-Wunguarded-availability")
+-		// Eliminate "RenderingContextDriverMetal is only available on iOS 14.0 or newer".
+-		RenderingContextDriverMetal::WindowPlatformData metal;
+-		GODOT_CLANG_WARNING_POP
+-#endif
+-	} wpd;
+-
+ #if defined(VULKAN_ENABLED)
+ 	if (rendering_driver == "vulkan") {
++#ifndef LIBGODOT_ENABLED
+ 		layer = [GDTAppDelegateService.viewController.godotView initializeRenderingForDriver:@"vulkan"];
++#endif
+ 		if (!layer) {
+ 			ERR_FAIL_MSG("Failed to create iOS Vulkan rendering layer.");
+ 		}
+-		wpd.vulkan.layer_ptr = (CAMetalLayer *const *)&layer;
+-		rendering_context = memnew(RenderingContextDriverVulkanAppleEmbedded);
++		apple_surface = RenderingNativeSurfaceApple::create((__bridge void *)layer);
++		rendering_context = apple_surface->create_rendering_context(rendering_driver);
+ 	}
+ #endif
+ #ifdef METAL_ENABLED
+ 	if (rendering_driver == "metal") {
+ 		if (@available(iOS 14.0, *)) {
++#ifndef LIBGODOT_ENABLED
+ 			layer = [GDTAppDelegateService.viewController.godotView initializeRenderingForDriver:@"metal"];
+-			wpd.metal.layer = (__bridge CA::MetalLayer *)layer;
+-			rendering_context = memnew(RenderingContextDriverMetal);
++#endif
++			apple_surface = RenderingNativeSurfaceApple::create((__bridge void *)layer);
++			rendering_context = apple_surface->create_rendering_context(rendering_driver);
+ 		} else {
+ 			OS::get_singleton()->alert("Metal is only supported on iOS 14.0 and later.");
+ 			r_error = ERR_UNAVAILABLE;
+@@ -130,7 +126,7 @@ DisplayServerAppleEmbedded::DisplayServerAppleEmbedded(const String &p_rendering
+ 	}
+ 
+ 	if (rendering_context) {
+-		if (rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
++		if (rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, apple_surface) != OK) {
+ 			ERR_PRINT(vformat("Failed to create %s window.", rendering_driver));
+ 			memdelete(rendering_context);
+ 			rendering_context = nullptr;
+@@ -163,12 +159,20 @@ DisplayServerAppleEmbedded::DisplayServerAppleEmbedded(const String &p_rendering
+ 
+ #if defined(GLES3_ENABLED)
+ 	if (rendering_driver == "opengl3") {
+-		CALayer *layer = [GDTAppDelegateService.viewController.godotView initializeRenderingForDriver:@"opengl3"];
++		CALayer<GDTDisplayLayer> *layer = nullptr;
++#ifndef LIBGODOT_ENABLED
++		layer = [GDTAppDelegateService.viewController.godotView initializeRenderingForDriver:@"opengl3"];
++#endif
+ 
+ 		if (!layer) {
+ 			ERR_FAIL_MSG("Failed to create iOS OpenGLES rendering layer.");
+ 		}
+ 
++		apple_surface = RenderingNativeSurfaceApple::create((__bridge void *)layer);
++		gl_manager = apple_surface->create_gl_manager(rendering_driver);
++		Ref<RenderingNativeSurface> native_surface = Ref<RenderingNativeSurface>(Object::cast_to<RenderingNativeSurface>(apple_surface.ptr()));
++		[layer setupContext:gl_manager withSurface:&native_surface];
++
+ 		RasterizerGLES3::make_current(false);
+ 		has_made_render_compositor_current = true;
+ 	}
+@@ -299,7 +303,19 @@ void DisplayServerAppleEmbedded::touch_press(int p_idx, int p_x, int p_y, bool p
+ 	perform_event(ev);
+ }
+ 
+-void DisplayServerAppleEmbedded::touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt) {
++void DisplayServerAppleEmbedded::touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_double_click, DisplayServerEnums::WindowID p_window) {
++	(void)p_window;
++	Ref<InputEventScreenTouch> ev;
++	ev.instantiate();
++
++	ev->set_index(p_idx);
++	ev->set_pressed(p_pressed);
++	ev->set_position(Vector2(p_x, p_y));
++	ev->set_double_tap(p_double_click);
++	perform_event(ev);
++}
++
++void DisplayServerAppleEmbedded::touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_pressure, Vector2 p_tilt, DisplayServerEnums::WindowID p_window) {
+ 	Ref<InputEventScreenDrag> ev;
+ 	ev.instantiate();
+ 	ev->set_index(p_idx);
+@@ -332,7 +348,7 @@ void DisplayServerAppleEmbedded::touches_canceled(int p_idx) {
+ 
+ // MARK: Keyboard
+ 
+-void DisplayServerAppleEmbedded::key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, NSInteger p_modifier, bool p_pressed, KeyLocation p_location) {
++void DisplayServerAppleEmbedded::key(Key p_key, char32_t p_char, Key p_unshifted, Key p_physical, BitField<KeyModifierMask> p_modifiers, bool p_pressed, KeyLocation p_location, DisplayServerEnums::WindowID p_window) {
+ 	Ref<InputEventKey> ev;
+ 	ev.instantiate();
+ 	ev->set_echo(false);
+@@ -340,16 +356,16 @@ void DisplayServerAppleEmbedded::key(Key p_key, char32_t p_char, Key p_unshifted
+ 	ev->set_keycode(fix_keycode(p_char, p_key));
+ 	if (@available(iOS 13.4, *)) {
+ 		if (p_key != Key::SHIFT) {
+-			ev->set_shift_pressed(p_modifier & UIKeyModifierShift);
++			ev->set_shift_pressed(p_modifiers.has_flag(KeyModifierMask::SHIFT));
+ 		}
+ 		if (p_key != Key::CTRL) {
+-			ev->set_ctrl_pressed(p_modifier & UIKeyModifierControl);
++			ev->set_ctrl_pressed(p_modifiers.has_flag(KeyModifierMask::CTRL));
+ 		}
+ 		if (p_key != Key::ALT) {
+-			ev->set_alt_pressed(p_modifier & UIKeyModifierAlternate);
++			ev->set_alt_pressed(p_modifiers.has_flag(KeyModifierMask::ALT));
+ 		}
+ 		if (p_key != Key::META) {
+-			ev->set_meta_pressed(p_modifier & UIKeyModifierCommand);
++			ev->set_meta_pressed(p_modifiers.has_flag(KeyModifierMask::META));
+ 		}
+ 	}
+ 	ev->set_key_label(p_unshifted);
+@@ -521,7 +537,10 @@ Rect2i DisplayServerAppleEmbedded::get_display_safe_area(int p_screen) const {
+ 	ERR_FAIL_INDEX_V(p_screen, screen_count, Rect2i());
+ 
+ 	UIEdgeInsets insets = UIEdgeInsetsZero;
+-	UIView *view = GDTAppDelegateService.viewController.godotView;
++	UIView *view = nullptr;
++#ifndef LIBGODOT_ENABLED
++	view = GDTAppDelegateService.viewController.godotView;
++#endif
+ 	if ([view respondsToSelector:@selector(safeAreaInsets)]) {
+ 		insets = [view safeAreaInsets];
+ 	}
+@@ -552,7 +571,10 @@ Size2i DisplayServerAppleEmbedded::screen_get_size(int p_screen) const {
+ 	int screen_count = get_screen_count();
+ 	ERR_FAIL_INDEX_V(p_screen, screen_count, Size2i());
+ 
+-	CALayer *layer = GDTAppDelegateService.viewController.godotView.renderingLayer;
++	CALayer *layer = nullptr;
++#ifndef LIBGODOT_ENABLED
++	layer = GDTAppDelegateService.viewController.godotView.renderingLayer;
++#endif
+ 
+ 	if (!layer) {
+ 		return Size2i();
+@@ -585,12 +607,22 @@ int64_t DisplayServerAppleEmbedded::window_get_native_handle(DisplayServerEnums:
+ 		case DisplayServerEnums::DISPLAY_HANDLE: {
+ 			return 0; // Not supported.
+ 		}
++#ifndef LIBGODOT_ENABLED
+ 		case DisplayServerEnums::WINDOW_HANDLE: {
+ 			return (int64_t)GDTAppDelegateService.viewController;
+ 		}
+ 		case DisplayServerEnums::WINDOW_VIEW: {
+ 			return (int64_t)GDTAppDelegateService.viewController.godotView;
+ 		}
++#endif
++#if defined(GLES3_ENABLED)
++		case DisplayServerEnums::OPENGL_FBO: {
++			if (rendering_driver == "opengl3") {
++				return (int64_t)gl_manager->window_get_render_target(DisplayServerEnums::MAIN_WINDOW_ID);
++			}
++			return 0;
++		}
++#endif
+ 		default: {
+ 			return 0;
+ 		}
+@@ -706,6 +738,7 @@ void DisplayServerAppleEmbedded::screen_set_orientation(DisplayServerEnums::Scre
+ 
+ 	screen_orientation = p_orientation;
+ #ifdef IOS_ENABLED
++#ifndef LIBGODOT_ENABLED
+ 	// Under the SwiftUI app lifecycle, GDTViewController is wrapped by a UIHostingController
+ 	// that is the window's root VC. iOS queries the root VC for orientation preferences, so we
+ 	// must install the selectors on the hosting class before requesting an orientation update.
+@@ -727,6 +760,7 @@ void DisplayServerAppleEmbedded::screen_set_orientation(DisplayServerEnums::Scre
+ 		[UIViewController attemptRotationToDeviceOrientation];
+ 	}
+ #endif
++#endif
+ }
+ 
+ DisplayServerEnums::ScreenOrientation DisplayServerAppleEmbedded::screen_get_orientation(int p_screen) const {
+@@ -760,8 +794,8 @@ _FORCE_INLINE_ int _convert_utf32_offset_to_utf16(const String &p_existing_text,
+ }
+ 
+ void DisplayServerAppleEmbedded::virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect, DisplayServerEnums::VirtualKeyboardType p_type, int p_max_length, int p_cursor_start, int p_cursor_end) {
++#ifndef LIBGODOT_ENABLED
+ 	NSString *existingString = [[NSString alloc] initWithUTF8String:p_existing_text.utf8().get_data()];
+-
+ 	GDTAppDelegateService.viewController.keyboardView.keyboardType = UIKeyboardTypeDefault;
+ 	GDTAppDelegateService.viewController.keyboardView.textContentType = nil;
+ 	switch (p_type) {
+@@ -799,14 +833,21 @@ void DisplayServerAppleEmbedded::virtual_keyboard_show(const String &p_existing_
+ 			becomeFirstResponderWithString:existingString
+ 							   cursorStart:_convert_utf32_offset_to_utf16(p_existing_text, p_cursor_start)
+ 								 cursorEnd:_convert_utf32_offset_to_utf16(p_existing_text, p_cursor_end)];
++#endif
+ }
+ 
+ bool DisplayServerAppleEmbedded::is_keyboard_active() const {
++#ifndef LIBGODOT_ENABLED
+ 	return [GDTAppDelegateService.viewController.keyboardView isFirstResponder];
++#else
++	return false;
++#endif
+ }
+ 
+ void DisplayServerAppleEmbedded::virtual_keyboard_hide() {
++#ifndef LIBGODOT_ENABLED
+ 	[GDTAppDelegateService.viewController.keyboardView resignFirstResponder];
++#endif
+ }
+ 
+ void DisplayServerAppleEmbedded::virtual_keyboard_set_height(int height) {
+diff --git a/drivers/apple_embedded/godot_keyboard_input_view.mm b/drivers/apple_embedded/godot_keyboard_input_view.mm
+index 013c8c08d3b59e8c1bdea10decbc5d65a4d7c201..eef22d787a92e5e3e5ba69441636093ae1e477b9 100644
+--- a/drivers/apple_embedded/godot_keyboard_input_view.mm
++++ b/drivers/apple_embedded/godot_keyboard_input_view.mm
+@@ -115,8 +115,8 @@
+ 
+ - (void)deleteText:(NSInteger)charactersToDelete {
+ 	for (int i = 0; i < charactersToDelete; i++) {
+-		DisplayServerAppleEmbedded::get_singleton()->key(Key::BACKSPACE, 0, Key::BACKSPACE, Key::NONE, 0, true, KeyLocation::UNSPECIFIED);
+-		DisplayServerAppleEmbedded::get_singleton()->key(Key::BACKSPACE, 0, Key::BACKSPACE, Key::NONE, 0, false, KeyLocation::UNSPECIFIED);
++		DisplayServerAppleEmbedded::get_singleton()->key(Key::BACKSPACE, 0, Key::BACKSPACE, Key::NONE, BitField<KeyModifierMask>(0), true, KeyLocation::UNSPECIFIED);
++		DisplayServerAppleEmbedded::get_singleton()->key(Key::BACKSPACE, 0, Key::BACKSPACE, Key::NONE, BitField<KeyModifierMask>(0), false, KeyLocation::UNSPECIFIED);
+ 	}
+ }
+ 
+@@ -135,8 +135,8 @@
+ 			key = Key::SPACE;
+ 		}
+ 
+-		DisplayServerAppleEmbedded::get_singleton()->key(key, character, key, Key::NONE, 0, true, KeyLocation::UNSPECIFIED);
+-		DisplayServerAppleEmbedded::get_singleton()->key(key, character, key, Key::NONE, 0, false, KeyLocation::UNSPECIFIED);
++		DisplayServerAppleEmbedded::get_singleton()->key(key, character, key, Key::NONE, BitField<KeyModifierMask>(0), true, KeyLocation::UNSPECIFIED);
++		DisplayServerAppleEmbedded::get_singleton()->key(key, character, key, Key::NONE, BitField<KeyModifierMask>(0), false, KeyLocation::UNSPECIFIED);
+ 	}
+ }
+ 
+diff --git a/drivers/apple_embedded/godot_view_controller.mm b/drivers/apple_embedded/godot_view_controller.mm
+index 466f6f74e462239331f3233c58e88075321e1103..31ddfc66ad8091f298bfea06558f9818e0cc4dfd 100644
+--- a/drivers/apple_embedded/godot_view_controller.mm
++++ b/drivers/apple_embedded/godot_view_controller.mm
+@@ -52,6 +52,26 @@
+ 
+ @end
+ 
++static BitField<KeyModifierMask> _convert_key_modifiers(UIKeyModifierFlags p_modifiers) {
++	BitField<KeyModifierMask> modifiers;
++	if (p_modifiers & UIKeyModifierShift) {
++		modifiers.set_flag(KeyModifierMask::SHIFT);
++	}
++	if (p_modifiers & UIKeyModifierControl) {
++		modifiers.set_flag(KeyModifierMask::CTRL);
++	}
++	if (p_modifiers & UIKeyModifierAlternate) {
++		modifiers.set_flag(KeyModifierMask::ALT);
++	}
++	if (p_modifiers & UIKeyModifierCommand) {
++		modifiers.set_flag(KeyModifierMask::META);
++	}
++	if (p_modifiers & UIKeyModifierNumericPad) {
++		modifiers.set_flag(KeyModifierMask::KPAD);
++	}
++	return modifiers;
++}
++
+ @implementation GDTViewController
+ 
+ - (GDTView *)godotView {
+@@ -84,10 +104,10 @@
+ 			if (!u32text.is_empty() && !u32text.begins_with("UIKey")) {
+ 				for (int i = 0; i < u32text.length(); i++) {
+ 					const char32_t c = u32text[i];
+-					DisplayServerAppleEmbedded::get_singleton()->key(fix_keycode(us, key), c, fix_key_label(us, key), key, press.key.modifierFlags, true, location);
++					DisplayServerAppleEmbedded::get_singleton()->key(fix_keycode(us, key), c, fix_key_label(us, key), key, _convert_key_modifiers(press.key.modifierFlags), true, location);
+ 				}
+ 			} else {
+-				DisplayServerAppleEmbedded::get_singleton()->key(fix_keycode(us, key), 0, fix_key_label(us, key), key, press.key.modifierFlags, true, location);
++				DisplayServerAppleEmbedded::get_singleton()->key(fix_keycode(us, key), 0, fix_key_label(us, key), key, _convert_key_modifiers(press.key.modifierFlags), true, location);
+ 			}
+ 		}
+ 	}
+@@ -115,7 +135,7 @@
+ 
+ 			KeyLocation location = KeyMappingAppleEmbedded::key_location(press.key.keyCode);
+ 
+-			DisplayServerAppleEmbedded::get_singleton()->key(fix_keycode(us, key), 0, fix_key_label(us, key), key, press.key.modifierFlags, false, location);
++			DisplayServerAppleEmbedded::get_singleton()->key(fix_keycode(us, key), 0, fix_key_label(us, key), key, _convert_key_modifiers(press.key.modifierFlags), false, location);
+ 		}
+ 	}
+ }
+diff --git a/drivers/apple_embedded/os_apple_embedded.h b/drivers/apple_embedded/os_apple_embedded.h
+index 6c8c0f0dbeedc666282e7226b36c354ea0f2d9ab..980d772cbb5363d4c665895eb39b724a6dbbf2e4 100644
+--- a/drivers/apple_embedded/os_apple_embedded.h
++++ b/drivers/apple_embedded/os_apple_embedded.h
+@@ -42,7 +42,7 @@
+ #include "servers/rendering/rendering_device.h"
+ 
+ #if defined(VULKAN_ENABLED)
+-#import "drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.h"
++#import "drivers/apple/rendering_context_driver_vulkan_apple.h"
+ #endif
+ #endif
+ 
+diff --git a/drivers/apple_embedded/os_apple_embedded.mm b/drivers/apple_embedded/os_apple_embedded.mm
+index f948d562129bfeb2724845544aba297b16006f72..75d4ca67a7c187b84c65c64bc4076c18236303d4 100644
+--- a/drivers/apple_embedded/os_apple_embedded.mm
++++ b/drivers/apple_embedded/os_apple_embedded.mm
+@@ -40,10 +40,12 @@
+ #include "core/os/os.h"
+ #include "core/profiling/profiling.h"
+ #import "drivers/apple/os_log_logger.h"
++#ifndef LIBGODOT_ENABLED
+ #import "drivers/apple_embedded/display_server_apple_embedded.h"
+ #import "drivers/apple_embedded/godot_app_delegate_service_apple_embedded.h"
+ #import "drivers/apple_embedded/godot_view_apple_embedded.h"
+ #import "drivers/apple_embedded/godot_view_controller.h"
++#endif
+ #ifdef SDL_ENABLED
+ #include "drivers/sdl/joypad_sdl.h"
+ #endif
+@@ -51,6 +53,7 @@
+ #include "servers/audio/audio_driver.h"
+ #include "servers/camera/camera_server.h"
+ #include "servers/display/accessibility_server.h"
++#include "servers/display/display_server_embedded.h"
+ 
+ #import <AVFoundation/AVFAudio.h>
+ #import <AudioToolbox/AudioServices.h>
+@@ -71,6 +74,8 @@
+ #endif // VULKAN_ENABLED
+ #endif
+ 
++#include <iterator>
++
+ // Initialization order between compilation units is not guaranteed,
+ // so we use this as a hack to ensure certain code is called before
+ // everything else, but after all units are initialized.
+@@ -322,6 +327,46 @@ Error OS_AppleEmbedded::open_dynamic_library(const String &p_path, void *&p_libr
+ 		path = get_framework_executable(get_executable_path().get_base_dir().path_join("Frameworks").path_join(p_path.get_file().get_basename() + ".dylib"));
+ 	}
+ 
++	if (!FileAccess::exists(path)) {
++		// Load from app resources (needed for macCatalyst app bundle layout).
++		String bundle_resource_dir = get_bundle_resource_dir();
++		if (!bundle_resource_dir.is_empty()) {
++			int addons_idx = p_path.find("addons/");
++			if (addons_idx != -1) {
++				path = get_framework_executable(bundle_resource_dir.path_join(p_path.substr(addons_idx)));
++			}
++
++			if (!FileAccess::exists(path)) {
++				path = get_framework_executable(bundle_resource_dir.path_join(p_path.get_file()));
++			}
++			if (!FileAccess::exists(path)) {
++				path = get_framework_executable(bundle_resource_dir.path_join(p_path.get_file().get_basename() + ".framework"));
++			}
++			if (!FileAccess::exists(path)) {
++				path = get_framework_executable(bundle_resource_dir.path_join(p_path.get_file().get_basename() + ".dylib"));
++			}
++		}
++	}
++
++	if (!FileAccess::exists(path)) {
++		// Fallback for bundles where resources live in Contents/Resources.
++		String executable_resource_dir = get_executable_path().get_base_dir().path_join("..").path_join("Resources").simplify_path();
++		int addons_idx = p_path.find("addons/");
++		if (addons_idx != -1) {
++			path = get_framework_executable(executable_resource_dir.path_join(p_path.substr(addons_idx)));
++		}
++
++		if (!FileAccess::exists(path)) {
++			path = get_framework_executable(executable_resource_dir.path_join(p_path.get_file()));
++		}
++		if (!FileAccess::exists(path)) {
++			path = get_framework_executable(executable_resource_dir.path_join(p_path.get_file().get_basename() + ".framework"));
++		}
++		if (!FileAccess::exists(path)) {
++			path = get_framework_executable(executable_resource_dir.path_join(p_path.get_file().get_basename() + ".dylib"));
++		}
++	}
++
+ 	if (!FileAccess::exists(path) && (p_path.ends_with(".a") || p_path.ends_with(".xcframework"))) {
+ 		// Static library already linked into the binary — use RTLD_SELF.
+ 		p_library_handle = RTLD_SELF;
+@@ -334,6 +379,7 @@ Error OS_AppleEmbedded::open_dynamic_library(const String &p_path, void *&p_libr
+ 	} else {
+ 		ERR_FAIL_COND_V(!FileAccess::exists(path), ERR_FILE_NOT_FOUND);
+ 	}
++
+ 	p_library_handle = dlopen(path.utf8().get_data(), RTLD_NOW);
+ 	ERR_FAIL_NULL_V_MSG(p_library_handle, ERR_CANT_OPEN, vformat("Can't open dynamic library: %s. Error: %s.", p_path, dlerror()));
+ 
+@@ -443,8 +489,20 @@ String OS_AppleEmbedded::get_resource_dir() const {
+ }
+ 
+ String OS_AppleEmbedded::get_bundle_resource_dir() const {
+-	NSString *str = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"godot_path"];
+-	if (!str) {
++	String default_resource_dir;
++	NSBundle *main_bundle = [NSBundle mainBundle];
++	if (main_bundle) {
++		NSString *resource_path = [main_bundle resourcePath];
++		if (resource_path) {
++			default_resource_dir = String::utf8([resource_path UTF8String]);
++		}
++	}
++
++	NSString *str = [[main_bundle infoDictionary] objectForKey:@"godot_path"];
++	if (!str || [str length] == 0) {
++		if (!default_resource_dir.is_empty()) {
++			return default_resource_dir;
++		}
+ 		return OS_Unix::get_bundle_resource_dir();
+ 	} else {
+ 		String res_path = String::utf8([str cStringUsingEncoding:NSUTF8StringEncoding]);
+@@ -453,6 +511,14 @@ String OS_AppleEmbedded::get_bundle_resource_dir() const {
+ 		}
+ 		return res_path;
+ 	}
++	String custom_path = String::utf8([str cStringUsingEncoding:NSUTF8StringEncoding]);
++	if (custom_path.is_absolute_path()) {
++		return custom_path;
++	}
++	if (!default_resource_dir.is_empty()) {
++		return default_resource_dir.path_join(custom_path);
++	}
++	return custom_path;
+ }
+ 
+ String OS_AppleEmbedded::get_locale() const {
+@@ -803,9 +869,11 @@ void OS_AppleEmbedded::on_focus_out() {
+ 	if (is_focused) {
+ 		is_focused = false;
+ 
++#ifndef LIBGODOT_ENABLED
+ 		if (DisplayServerAppleEmbedded::get_singleton()) {
+ 			DisplayServerAppleEmbedded::get_singleton()->send_window_event(DisplayServerEnums::WINDOW_EVENT_FOCUS_OUT);
+ 		}
++#endif
+ 
+ 		if (AccessibilityServer::get_singleton()) {
+ 			AccessibilityServer::get_singleton()->set_window_focused(DisplayServerEnums::MAIN_WINDOW_ID, false);
+@@ -815,7 +883,9 @@ void OS_AppleEmbedded::on_focus_out() {
+ 			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_OUT);
+ 		}
+ 
++#ifndef LIBGODOT_ENABLED
+ 		[GDTAppDelegateService.viewController.godotView stopRendering];
++#endif
+ 
+ 		audio_driver_stop();
+ 	}
+@@ -825,9 +895,11 @@ void OS_AppleEmbedded::on_focus_in() {
+ 	if (!is_focused) {
+ 		is_focused = true;
+ 
++#ifndef LIBGODOT_ENABLED
+ 		if (DisplayServerAppleEmbedded::get_singleton()) {
+ 			DisplayServerAppleEmbedded::get_singleton()->send_window_event(DisplayServerEnums::WINDOW_EVENT_FOCUS_IN);
+ 		}
++#endif
+ 
+ 		if (AccessibilityServer::get_singleton()) {
+ 			AccessibilityServer::get_singleton()->set_window_focused(DisplayServerEnums::MAIN_WINDOW_ID, true);
+@@ -837,7 +909,9 @@ void OS_AppleEmbedded::on_focus_in() {
+ 			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_IN);
+ 		}
+ 
++#ifndef LIBGODOT_ENABLED
+ 		[GDTAppDelegateService.viewController.godotView startRendering];
++#endif
+ 
+ 		audio_driver_start();
+ 	}
+@@ -846,6 +920,7 @@ void OS_AppleEmbedded::on_focus_in() {
+ void OS_AppleEmbedded::on_enter_background() {
+ 	// Do not check for is_focused, because on_focus_out will always be fired first by applicationWillResignActive.
+ 
++#ifndef LIBGODOT_ENABLED
+ 	CameraServer *camera_server = CameraServer::get_singleton();
+ 	if (camera_server) {
+ 		camera_server->handle_application_pause();
+@@ -854,6 +929,7 @@ void OS_AppleEmbedded::on_enter_background() {
+ 	if (OS::get_singleton()->get_main_loop()) {
+ 		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_PAUSED);
+ 	}
++#endif
+ 
+ 	on_focus_out();
+ }
+@@ -862,6 +938,7 @@ void OS_AppleEmbedded::on_exit_background() {
+ 	if (!is_focused) {
+ 		on_focus_in();
+ 
++#ifndef LIBGODOT_ENABLED
+ 		if (OS::get_singleton()->get_main_loop()) {
+ 			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_RESUMED);
+ 		}
+@@ -870,6 +947,7 @@ void OS_AppleEmbedded::on_exit_background() {
+ 		if (camera_server) {
+ 			camera_server->handle_application_resume();
+ 		}
++#endif
+ 	}
+ }
+ 
+diff --git a/drivers/gles3/rasterizer_gles3.cpp b/drivers/gles3/rasterizer_gles3.cpp
+index 56bd6b7f462869c6fbaa2c9d8e2bf13003124799..41e5c13212093b24c019fe44abbed2973de18ee3 100644
+--- a/drivers/gles3/rasterizer_gles3.cpp
++++ b/drivers/gles3/rasterizer_gles3.cpp
+@@ -236,11 +236,46 @@ void *_egl_load_function_wrapper(const char *p_name) {
+ }
+ #endif
+ 
++#ifdef GLAD_ENABLED
++bool RasterizerGLES3::glad_loaded = false;
++GLADloadfunc RasterizerGLES3::gl_get_proc_addr = nullptr;
++
++void RasterizerGLES3::preloadGL(GLADloadfunc p_load_func) {
++	if (glad_loaded) {
++		return;
++	}
++	if (RasterizerUtilGLES3::is_gles_over_gl()) {
++		if (p_load_func != nullptr) {
++			if (gladLoadGL(p_load_func)) {
++				gl_get_proc_addr = p_load_func;
++				glad_loaded = true;
++			}
++		} else {
++			if (gladLoaderLoadGL()) {
++				glad_loaded = true;
++			}
++		}
++	} else {
++#ifdef GLAD_GLES2
++		if (p_load_func != nullptr) {
++			if (gladLoadGLES2(p_load_func)) {
++				gl_get_proc_addr = p_load_func;
++				glad_loaded = true;
++			}
++		} else {
++			if (gladLoaderLoadGLES2()) {
++				glad_loaded = true;
++			}
++		}
++#endif
++	}
++}
++#endif
++
+ RasterizerGLES3::RasterizerGLES3() {
+ 	singleton = this;
+ 
+ #ifdef GLAD_ENABLED
+-	bool glad_loaded = false;
+ 
+ #ifdef EGL_ENABLED
+ 	// There should be a more flexible system for getting the GL pointer, as
+@@ -319,11 +354,14 @@ RasterizerGLES3::RasterizerGLES3() {
+ 
+ #if defined(EGL_ENABLED) || defined(ANDROID_ENABLED)
+ #ifdef GLES_API_ENABLED
++	if (gl_get_proc_addr == nullptr) {
++		gl_get_proc_addr = eglGetProcAddress;
++	}
+ 	if (!RasterizerUtilGLES3::is_gles_over_gl()) {
+ 		if (OS::get_singleton()->is_stdout_verbose()) {
+-			DebugMessageCallbackARB callback = (DebugMessageCallbackARB)eglGetProcAddress("glDebugMessageCallback");
++			DebugMessageCallbackARB callback = (DebugMessageCallbackARB)gl_get_proc_addr("glDebugMessageCallback");
+ 			if (!callback) {
+-				callback = (DebugMessageCallbackARB)eglGetProcAddress("glDebugMessageCallbackKHR");
++				callback = (DebugMessageCallbackARB)gl_get_proc_addr("glDebugMessageCallbackKHR");
+ 			}
+ 
+ 			if (callback) {
+diff --git a/drivers/gles3/rasterizer_gles3.h b/drivers/gles3/rasterizer_gles3.h
+index 56746f5d2952098eb937a1f9e6eedbeab8c574f1..a9f21e6c8761f72dcc2696aea97a26858902a6a7 100644
+--- a/drivers/gles3/rasterizer_gles3.h
++++ b/drivers/gles3/rasterizer_gles3.h
+@@ -62,7 +62,11 @@ private:
+ 	static int screen_y_offset;
+ #endif
+ 
+-protected:
++	static bool glad_loaded;
++#ifdef GLAD_ENABLED
++	static GLADloadfunc gl_get_proc_addr;
++#endif
++
+ 	GLES3::Config *config = nullptr;
+ 	GLES3::Utilities *utilities = nullptr;
+ 	GLES3::TextureStorage *texture_storage = nullptr;
+@@ -112,6 +116,10 @@ public:
+ 		return memnew(RasterizerGLES3);
+ 	}
+ 
++#ifdef GLAD_ENABLED
++	static void preloadGL(GLADloadfunc p_load_func);
++#endif
++
+ 	static void make_current(bool p_gles_over_gl);
+ 
+ #ifdef WINDOWS_ENABLED
+diff --git a/drivers/metal/rendering_context_driver_metal.cpp b/drivers/metal/rendering_context_driver_metal.cpp
+index f7b687e4961cd95b57c01d5761eafa6a8696e0db..e58e67fa1d0e95980928fee80148937f4d6c382c 100644
+--- a/drivers/metal/rendering_context_driver_metal.cpp
++++ b/drivers/metal/rendering_context_driver_metal.cpp
+@@ -32,6 +32,7 @@
+ 
+ #include "core/os/os.h"
+ #include "core/templates/sort_array.h"
++#include "drivers/apple/rendering_native_surface_apple.h"
+ #include "drivers/metal/metal3_objects.h"
+ #include "drivers/metal/metal_objects_shared.h"
+ #include "drivers/metal/rendering_device_driver_metal3.h"
+@@ -485,8 +486,10 @@ public:
+ };
+ #endif
+ 
+-RenderingContextDriver::SurfaceID RenderingContextDriverMetal::surface_create(const void *p_platform_data) {
+-	const WindowPlatformData *wpd = (const WindowPlatformData *)(p_platform_data);
++RenderingContextDriver::SurfaceID RenderingContextDriverMetal::surface_create(Ref<RenderingNativeSurface> p_native_surface) {
++	Ref<RenderingNativeSurfaceApple> apple_native_surface = Object::cast_to<RenderingNativeSurfaceApple>(*p_native_surface);
++	ERR_FAIL_COND_V(apple_native_surface.is_null(), SurfaceID());
++	CA::MetalLayer *layer = (CA::MetalLayer *)(void *)apple_native_surface->get_layer();
+ 
+ 	Surface *surface = nullptr;
+ #if TARGET_OS_VISION
+@@ -495,17 +498,17 @@ RenderingContextDriver::SurfaceID RenderingContextDriverMetal::surface_create(co
+ 	if (render_mode == RenderModeVisionOS::COMPOSITOR_SERVICES) {
+ 		surface = memnew(SurfaceCompositorServices(metal_device));
+ 	} else if (render_mode == RenderModeVisionOS::WINDOWED) {
+-		surface = memnew(SurfaceLayer(wpd->layer, metal_device));
++		surface = memnew(SurfaceLayer(layer, metal_device));
+ 	}
+ #else
+ 	// If visionOS XR module is not enabled, only windowed mode available
+-	surface = memnew(SurfaceLayer(wpd->layer, metal_device));
++	surface = memnew(SurfaceLayer(layer, metal_device));
+ #endif
+ #else
+ 	if (String v = OS::get_singleton()->get_environment("GODOT_MTL_OFF_SCREEN"); v == U"1") {
+-		surface = memnew(SurfaceOffscreen(wpd->layer, metal_device));
++		surface = memnew(SurfaceOffscreen(layer, metal_device));
+ 	} else {
+-		surface = memnew(SurfaceLayer(wpd->layer, metal_device));
++		surface = memnew(SurfaceLayer(layer, metal_device));
+ 	}
+ #endif
+ 
+diff --git a/drivers/metal/rendering_context_driver_metal.h b/drivers/metal/rendering_context_driver_metal.h
+index 672f9c0ccb857824f6f49b9be0dd76b6545bc85c..28096c02fb4e4b20213ba117c26b879246e4f377 100644
+--- a/drivers/metal/rendering_context_driver_metal.h
++++ b/drivers/metal/rendering_context_driver_metal.h
+@@ -56,7 +56,7 @@ public:
+ 	bool device_supports_present(uint32_t p_device_index, SurfaceID p_surface) const final override { return true; }
+ 	RenderingDeviceDriver *driver_create() final override;
+ 	void driver_free(RenderingDeviceDriver *p_driver) final override;
+-	SurfaceID surface_create(const void *p_platform_data) final override;
++	SurfaceID surface_create(Ref<RenderingNativeSurface> p_native_surface) final override;
+ 	void surface_set_size(SurfaceID p_surface, uint32_t p_width, uint32_t p_height) final override;
+ 	void surface_set_vsync_mode(SurfaceID p_surface, DisplayServerEnums::VSyncMode p_vsync_mode) final override;
+ 	DisplayServerEnums::VSyncMode surface_get_vsync_mode(SurfaceID p_surface) const final override;
+@@ -78,11 +78,6 @@ public:
+ 
+ #pragma mark - Metal-specific methods
+ 
+-	// Platform-specific data for the Windows embedded in this driver.
+-	struct WindowPlatformData {
+-		CA::MetalLayer *layer;
+-	};
+-
+ 	class API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0)) Surface {
+ 	protected:
+ 		MTL::Device *device;
+diff --git a/drivers/sdl/SCsub b/drivers/sdl/SCsub
+index 921615acd77ec0e5724680a773289565d9a5c1ac..fc707bb899067c91aa911134c463bca6afd55c5f 100644
+--- a/drivers/sdl/SCsub
++++ b/drivers/sdl/SCsub
+@@ -202,9 +202,11 @@ if env["builtin_sdl"]:
+ 
+     elif env["platform"] in ["ios", "visionos"]:
+         thirdparty_sources += [
++            "core/ios/SDL_iosdevice.m",
+             "core/unix/SDL_appid.c",
+             "core/unix/SDL_poll.c",
+             "haptic/dummy/SDL_syshaptic.c",
++            "hidapi/ios/hid.m",
+             "joystick/apple/SDL_mfijoystick.m",
+             "thread/pthread/SDL_syscond.c",
+             "thread/pthread/SDL_sysmutex.c",
+diff --git a/main/main.cpp b/main/main.cpp
+index 80179855d8dce01fd2ea0d19a2c02086e1f677d2..f24147c8a1698088c6d11a356086a0bdfab9a04e 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -2527,6 +2527,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 	}
+ #endif
+ 
++#if defined(IOS_SIMULATOR) && defined(ANGLE_ENABLED)
++	// iOS Simulator only works with OpenGL renderer due to missing required Vulkan / Metal features
++	if (rendering_driver.is_empty() && rendering_method.is_empty()) {
++		rendering_driver = "opengl3_angle";
++		rendering_method = "gl_compatibility";
++		default_renderer_mobile = "gl_compatibility";
++	}
++#endif
++
+ 	if (!rendering_method.is_empty()) {
+ 		if (rendering_method != "forward_plus" &&
+ 				rendering_method != "mobile" &&
+diff --git a/platform/ios/SCsub b/platform/ios/SCsub
+index 1a9086ba1fe363a882b23f930b12469d0d39156a..7bb5dbdd0dfc6bfd4b1e68b5336610e2940e72f1 100644
+--- a/platform/ios/SCsub
++++ b/platform/ios/SCsub
+@@ -8,39 +8,56 @@ from platform_methods import combine_libs_apple_embedded, setup_swift_builder
+ 
+ Import("env")
+ 
+-swift_files = Glob("*.swift")
+-swift_file_names = list(map(lambda f: f.name, swift_files))
++common_ios_lib_files = [
++    "os_ios.mm",
++]
+ 
+-mm_files = Glob("*.mm")
+-mm_file_names = list(map(lambda f: f.name, mm_files))
++ios_lib_files = [
++    "device_metrics.mm",
++    "display_layer_ios.mm",
++    "display_server_ios.mm",
++    "godot_app_delegate_ios.mm",
++    "godot_view_ios.mm",
++    "main_ios.mm",
++]
++
++ios_libgodot_files = [
++    "libgodot_ios.mm",
++    "main_ios.mm",
++]
+ 
+ env_ios = env.Clone()
+ 
+-# Configure Swift builder
+-additional_swift_file_names = ["../../drivers/apple_embedded/godot_swiftui_view_controller.swift"]
+-apple_platform = env["APPLE_PLATFORM"]
+-sdk_path = env["APPLE_SDK_PATH"]
+-current_path = Dir(".").abspath
+-bridging_header_filename = "bridging_header_ios.h"
+-# The Swift sources are compiled together into a single object that's linked into the library.
+-swift_module = setup_swift_builder(
+-    env_ios,
+-    apple_platform,
+-    sdk_path,
+-    current_path,
+-    bridging_header_filename,
+-    swift_file_names + additional_swift_file_names,
+-)
++if env["library_type"] != "executable":
++    ios_sources = common_ios_lib_files + ios_libgodot_files
++else:
++    swift_files = Glob("*.swift")
++    swift_file_names = list(map(lambda f: f.name, swift_files))
++    additional_swift_file_names = ["../../drivers/apple_embedded/godot_swiftui_view_controller.swift"]
++    apple_platform = env["APPLE_PLATFORM"]
++    sdk_path = env["APPLE_SDK_PATH"]
++    current_path = Dir(".").abspath
++    bridging_header_filename = "bridging_header_ios.h"
++    swift_module = setup_swift_builder(
++        env_ios,
++        apple_platform,
++        sdk_path,
++        current_path,
++        bridging_header_filename,
++        swift_file_names + additional_swift_file_names,
++    )
++    ios_sources = common_ios_lib_files + ios_lib_files + list(swift_module)
+ 
+ # Enable module support
+ env_ios.Append(CCFLAGS=["-fmodules", "-fcxx-modules"])
+ 
+-ios_lib = env_ios.add_library("ios", mm_file_names + list(swift_module))
++ios_lib = env_ios.add_library("ios", ios_sources)
+ if "LIBS_EXTERNAL" in env_ios:
+     env_ios.Depends(ios_lib, env_ios["LIBS_EXTERNAL"])
+ 
+ # Build the Swift->ObjC interop header before any ObjC++ source that #imports it.
+-env_ios.Depends(ios_lib, env_ios["SWIFT_OBJC_HEADER_TARGET"])
++if env["library_type"] == "executable":
++    env_ios.Depends(ios_lib, env_ios["SWIFT_OBJC_HEADER_TARGET"])
+ 
+ combine_command = env_ios.CommandNoCache(
+     "#bin/libgodot" + env_ios["LIBSUFFIX"], [ios_lib] + env_ios["LIBS"], env.Run(combine_libs_apple_embedded)
+diff --git a/platform/ios/api/api.cpp b/platform/ios/api/api.cpp
+index 9de39616c0f23fbe08cf01f20a825a7c63689e81..b929d086ba5c8974f0bd7905533e9720fc8eca6f 100644
+--- a/platform/ios/api/api.cpp
++++ b/platform/ios/api/api.cpp
+@@ -32,16 +32,31 @@
+ 
+ #if defined(IOS_ENABLED)
+ 
++#include "drivers/apple/rendering_native_surface_apple.h"
++
++void register_core_ios_api() {
++	GDREGISTER_ABSTRACT_CLASS(RenderingNativeSurfaceApple);
++}
++
++void unregister_core_ios_api() {
++}
++
+ void register_ios_api() {
++#ifndef LIBGODOT_ENABLED
+ 	godot_apple_embedded_plugins_initialize();
++#endif
+ }
+ 
+ void unregister_ios_api() {
++#ifndef LIBGODOT_ENABLED
+ 	godot_apple_embedded_plugins_deinitialize();
++#endif
+ }
+ 
+ #else
+ 
++void register_core_ios_api() {}
++void unregister_core_ios_api() {}
+ void register_ios_api() {}
+ void unregister_ios_api() {}
+ 
+diff --git a/platform/ios/api/api.h b/platform/ios/api/api.h
+index 393df2cafb86dff48b67be9c009d3e0a1ced73bc..c077ccd46b8c0b39920be343950ca093a41c03ce 100644
+--- a/platform/ios/api/api.h
++++ b/platform/ios/api/api.h
+@@ -35,5 +35,7 @@ extern void godot_apple_embedded_plugins_initialize();
+ extern void godot_apple_embedded_plugins_deinitialize();
+ #endif
+ 
++void register_core_ios_api();
++void unregister_core_ios_api();
+ void register_ios_api();
+ void unregister_ios_api();
+diff --git a/platform/ios/detect.py b/platform/ios/detect.py
+index ff5ada88509bedd8041ef30bb67ee4cf375ac371..c97e71189370995068327b00b2faa9c26a78e442 100644
+--- a/platform/ios/detect.py
++++ b/platform/ios/detect.py
+@@ -42,7 +42,8 @@ def get_opts():
+         (("SWIFT_COMPILER", "SWIFT_FRONTEND"), "Path to the swiftc binary", ""),
+         # APPLE_TOOLCHAIN_PATH Example: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain
+         (("APPLE_TOOLCHAIN_PATH", "IOS_TOOLCHAIN_PATH"), "Path to the Apple toolchain", ""),
+-        (("APPLE_SDK_PATH", "IOS_SDK_PATH"), "Path to the iOS SDK", ""),
++        ("APPLE_SDK_PATH", "Path to the iOS SDK", ""),
++        ("MACOS_SDK_PATH", "Path to the macOS SDK", ""),
+         (("apple_target_triple", "ios_triple"), "Triple for the corresponding target Apple platform toolchain", ""),
+         BoolVariable(("simulator", "ios_simulator"), "Build for Simulator", False),
+         BoolVariable("generate_bundle", "Generate an APP bundle after building iOS/macOS binaries", False),
+@@ -52,6 +53,7 @@ def get_opts():
+             "Path to the AccessKit C SDK",
+             os.path.join(deps_folder, "accesskit"),
+         ),
++        ("angle_libs", "Path to the ANGLE static libraries", ""),
+     ]
+ 
+ 
+@@ -71,14 +73,14 @@ def get_flags():
+         "target": "template_debug",
+         "use_volk": False,
+         "metal": True,
+-        "supported": ["metal", "mono"],
++        "supported": ["library", "metal", "mono"],
+         "builtin_pcre2_with_jit": False,
+     }
+ 
+ 
+ def configure(env: "SConsEnvironment"):
+     # Validate arch.
+-    supported_arches = ["x86_64", "arm64"]
++    supported_arches = ["x86_64", "x86_64h", "arm64", "arm64h"]
+     validate_arch(env["arch"], get_name(), supported_arches)
+     detect_darwin_toolchain_path(env)
+ 
+@@ -127,6 +129,32 @@ def configure(env: "SConsEnvironment"):
+         env.Append(CCFLAGS=["-mios-simulator-version-min=15.0"])
+         env.Append(CPPDEFINES=["IOS_SIMULATOR"])
+         env.extra_suffix = ".simulator" + env.extra_suffix
++    elif env["arch"] == "x86_64h" or env["arch"] == "arm64h":
++        env["APPLE_PLATFORM"] = "ios"
++        catalyst_arch = env["arch"][:-1]
++        detect_darwin_sdk_path("macos", env)
++        detect_darwin_sdk_path("ios", env)
++        env.Append(
++            ASFLAGS=[
++                "-arch",
++                catalyst_arch,
++                "--target=" + catalyst_arch + "-apple-ios15.0-macabi",
++            ]
++        )
++        env.Append(
++            CCFLAGS=[
++                "-arch",
++                catalyst_arch,
++                "--target=" + catalyst_arch + "-apple-ios15.0-macabi",
++            ]
++        )
++        env.Append(
++            LINKFLAGS=[
++                "-arch",
++                catalyst_arch,
++                "--target=" + catalyst_arch + "-apple-ios15.0-macabi",
++            ]
++        )
+     else:
+         env["APPLE_PLATFORM"] = "ios"
+         env.Append(ASFLAGS=["-miphoneos-version-min=15.0"])
+@@ -159,16 +187,34 @@ def configure(env: "SConsEnvironment"):
+             )
+         )
+         env.Append(ASFLAGS=["-arch", "arm64"])
++    elif env["arch"] == "x86_64h" or env["arch"] == "arm64h":
++        env.Append(CPPDEFINES=["CATALYST"])
++        if env["opengl3"]:
++            print_warning("Mac Catalyst does not support the OpenGL/GLES rendering driver")
++            env["opengl3"] = False
++        env["ENV"]["MACOSX_DEPLOYMENT_TARGET"] = "10.9"
++        env.Append(
++            CCFLAGS=(
++                "-fobjc-arc"
++                " -fobjc-abi-version=2 -fobjc-legacy-dispatch -fmessage-length=0 -fpascal-strings -fblocks"
++                " -fasm-blocks -isysroot $MACOS_SDK_PATH"
++                " -isystem $MACOS_SDK_PATH/System/iOSSupport/usr/include"
++                " -iframework $MACOS_SDK_PATH/System/iOSSupport/System/Library/Frameworks"
++            ).split()
++        )
++        env.Append(CCFLAGS=["-arch", catalyst_arch])
++        env.Append(ASFLAGS=["-arch", catalyst_arch])
+ 
+     # Temp fix for ABS/MAX/MIN macros in iOS SDK blocking compilation
+     env.Append(CCFLAGS=["-Wno-ambiguous-macro"])
+ 
+-    env.Prepend(
+-        CPPPATH=[
+-            "$APPLE_SDK_PATH/usr/include",
+-            "$APPLE_SDK_PATH/System/Library/Frameworks/AudioUnit.framework/Headers",
+-        ]
+-    )
++    if not (env["arch"] == "x86_64h" or env["arch"] == "arm64h"):
++        env.Prepend(
++            CPPPATH=[
++                "$APPLE_SDK_PATH/usr/include",
++                "$APPLE_SDK_PATH/System/Library/Frameworks/AudioUnit.framework/Headers",
++            ]
++        )
+ 
+     env.Prepend(CPPPATH=["#platform/ios"])
+     env.Append(CPPDEFINES=["IOS_ENABLED", "APPLE_EMBEDDED_ENABLED", "UNIX_ENABLED", "COREAUDIO_ENABLED"])
+@@ -214,12 +260,19 @@ def configure(env: "SConsEnvironment"):
+     if env["opengl3"]:
+         env.Append(CPPDEFINES=["GLES3_ENABLED", "GLES_SILENCE_DEPRECATION"])
+         env.Append(CCFLAGS=["-Wno-module-import-in-extern-c"])
++
+         env.Prepend(
+             CPPPATH=[
+                 "$APPLE_SDK_PATH/System/Library/Frameworks/OpenGLES.framework/Headers",
+             ]
+         )
+ 
++        if env["angle_libs"] != "":
++            print("-lANGLE.ios." + env["arch"])
++            env.Append(CPPDEFINES=["EGL_ENABLED"])
++            env.AppendUnique(CPPDEFINES=["ANGLE_ENABLED"])
++            env.Prepend(CPPPATH=["#thirdparty/angle/include"])
++
+     if env["sdl"]:
+         if env["builtin_sdl"]:
+             env.Append(CPPDEFINES=["SDL_ENABLED"])
+diff --git a/platform/ios/display_layer_ios.mm b/platform/ios/display_layer_ios.mm
+index 554c159d178676cdf14b25fe282f7a1d91b0317c..e1258a13cb8911207356e0de91841f5f80f5b5fc 100644
+--- a/platform/ios/display_layer_ios.mm
++++ b/platform/ios/display_layer_ios.mm
+@@ -42,7 +42,6 @@
+ #import <GameController/GameController.h>
+ #if defined(GLES3_ENABLED)
+ #import <OpenGLES/EAGL.h>
+-#import <OpenGLES/ES1/gl.h>
+ #import <OpenGLES/ES1/glext.h>
+ #endif
+ #import <QuartzCore/QuartzCore.h>
+@@ -69,17 +68,15 @@
+ - (void)stopRenderDisplayLayer {
+ }
+ 
++- (void)setupContext:(GLManager *)context withSurface:(Ref<RenderingNativeSurface> *)surface {
++}
++
+ @end
+ 
+ #if defined(GLES3_ENABLED)
+ @implementation GDTOpenGLLayer {
+-	// The pixel dimensions of the backbuffer
+-	GLint backingWidth;
+-	GLint backingHeight;
+-
+-	EAGLContext *context;
+-	GLuint viewRenderbuffer, viewFramebuffer;
+-	GLuint depthRenderbuffer;
++	GLManager *gl_manager;
++	Ref<RenderingNativeSurface> native_surface;
+ }
+ 
+ - (void)initializeDisplayLayer {
+@@ -91,104 +88,29 @@
+ 			kEAGLColorFormatRGBA8,
+ 			kEAGLDrawablePropertyColorFormat,
+ 			nil];
+-
+-	// Create GL ES 3 context
+-	if (GLOBAL_GET("rendering/renderer/rendering_method") == "gl_compatibility") {
+-		context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
+-		NSLog(@"Setting up an OpenGL ES 3.0 context.");
+-		if (!context) {
+-			NSLog(@"Failed to create OpenGL ES 3.0 context!");
+-			return;
+-		}
+-	}
+-
+-	if (![EAGLContext setCurrentContext:context]) {
+-		NSLog(@"Failed to set EAGLContext!");
+-		return;
+-	}
+-	if (![self createFramebuffer]) {
+-		NSLog(@"Failed to create frame buffer!");
+-		return;
+-	}
+ }
+ 
+ - (void)layoutDisplayLayer {
+-	[EAGLContext setCurrentContext:context];
+-	[self destroyFramebuffer];
+-	[self createFramebuffer];
++	gl_manager->window_resize(DisplayServerEnums::MAIN_WINDOW_ID, 0, 0);
+ }
+ 
+ - (void)startRenderDisplayLayer {
+-	[EAGLContext setCurrentContext:context];
+-
+-	glBindFramebufferOES(GL_FRAMEBUFFER_OES, viewFramebuffer);
++	gl_manager->window_make_current(DisplayServerEnums::MAIN_WINDOW_ID);
+ }
+ 
+ - (void)stopRenderDisplayLayer {
+-	glBindRenderbufferOES(GL_RENDERBUFFER_OES, viewRenderbuffer);
+-	[context presentRenderbuffer:GL_RENDERBUFFER_OES];
+-
+-#ifdef DEBUG_ENABLED
+-	GLenum err = glGetError();
+-	if (err) {
+-		NSLog(@"DrawView: %x error", err);
+-	}
+-#endif
++	gl_manager->swap_buffers();
+ }
+ 
+ - (void)dealloc {
+-	if ([EAGLContext currentContext] == context) {
+-		[EAGLContext setCurrentContext:nil];
+-	}
+-
+-	if (context) {
+-		context = nil;
+-	}
++	gl_manager->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
+ }
+ 
+-- (BOOL)createFramebuffer {
+-	glGenFramebuffersOES(1, &viewFramebuffer);
+-	glGenRenderbuffersOES(1, &viewRenderbuffer);
+-
+-	glBindFramebufferOES(GL_FRAMEBUFFER_OES, viewFramebuffer);
+-	glBindRenderbufferOES(GL_RENDERBUFFER_OES, viewRenderbuffer);
+-	// This call associates the storage for the current render buffer with the EAGLDrawable (our CAself)
+-	// allowing us to draw into a buffer that will later be rendered to screen wherever the layer is (which corresponds with our view).
+-	[context renderbufferStorage:GL_RENDERBUFFER_OES fromDrawable:(id<EAGLDrawable>)self];
+-	glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_RENDERBUFFER_OES, viewRenderbuffer);
+-
+-	glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES, GL_RENDERBUFFER_WIDTH_OES, &backingWidth);
+-	glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES, GL_RENDERBUFFER_HEIGHT_OES, &backingHeight);
+-
+-	// For this sample, we also need a depth buffer, so we'll create and attach one via another renderbuffer.
+-	glGenRenderbuffersOES(1, &depthRenderbuffer);
+-	glBindRenderbufferOES(GL_RENDERBUFFER_OES, depthRenderbuffer);
+-	glRenderbufferStorageOES(GL_RENDERBUFFER_OES, GL_DEPTH_COMPONENT16_OES, backingWidth, backingHeight);
+-	glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, depthRenderbuffer);
+-
+-	if (glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) != GL_FRAMEBUFFER_COMPLETE_OES) {
+-		NSLog(@"failed to make complete framebuffer object %x", glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES));
+-		return NO;
+-	}
+-
+-	GLES3::TextureStorage::system_fbo = viewFramebuffer;
+-
+-	return YES;
+-}
+-
+-// Clean up any buffers we have allocated.
+-- (void)destroyFramebuffer {
+-	GLES3::TextureStorage::system_fbo = 0;
+-
+-	glDeleteFramebuffersOES(1, &viewFramebuffer);
+-	viewFramebuffer = 0;
+-	glDeleteRenderbuffersOES(1, &viewRenderbuffer);
+-	viewRenderbuffer = 0;
+-
+-	if (depthRenderbuffer) {
+-		glDeleteRenderbuffersOES(1, &depthRenderbuffer);
+-		depthRenderbuffer = 0;
+-	}
++- (void)setupContext:(GLManager *)context withSurface:(Ref<RenderingNativeSurface> *)surface {
++	gl_manager = context;
++	native_surface = *surface;
++	gl_manager->initialize();
++	gl_manager->window_create(DisplayServerEnums::MAIN_WINDOW_ID, native_surface, 0, 0);
+ }
+ 
+ @end
+diff --git a/platform/ios/libgodot_ios.mm b/platform/ios/libgodot_ios.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..e789197223ed9ec62e48ae56e7e64a5268904785
+--- /dev/null
++++ b/platform/ios/libgodot_ios.mm
+@@ -0,0 +1,80 @@
++/**************************************************************************/
++/*  libgodot_ios.mm                                                       */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#import "os_ios.h"
++
++#include "core/extension/godot_instance.h"
++#include "core/extension/libgodot.h"
++#include "core/io/libgodot_logger.h"
++#include "main/main.h"
++
++static OS_IOS *os = nullptr;
++
++static GodotInstance *instance = nullptr;
++
++GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func, LogCallbackFunction p_log_func, LogCallbackData p_log_data) {
++	ERR_FAIL_COND_V_MSG(instance != nullptr, nullptr, "Only one Godot Instance may be created.");
++
++	OS_IOS *os = new OS_IOS();
++	if (p_log_func != nullptr && p_log_data != nullptr) {
++		LibGodotLogger *logger = memnew(LibGodotLogger);
++		logger->set_callback_function(p_log_func, p_log_data);
++		os->add_logger(logger);
++	}
++
++	Error err = Main::setup(p_argv[0], p_argc - 1, &p_argv[1], false);
++	if (err != OK) {
++		return nullptr;
++	}
++
++	instance = memnew(GodotInstance);
++	if (!instance->initialize(p_init_func)) {
++		memdelete(instance);
++		instance = nullptr;
++		os->print("GodotInstance initialization error occurred");
++		return nullptr;
++	}
++
++	os->initialize_modules();
++
++	return (GDExtensionObjectPtr)instance;
++}
++
++void libgodot_destroy_godot_instance(GDExtensionObjectPtr p_godot_instance) {
++	GodotInstance *godot_instance = (GodotInstance *)p_godot_instance;
++	if (instance == godot_instance) {
++		godot_instance->stop();
++		memdelete(godot_instance);
++		instance = nullptr;
++
++		Main::cleanup(true);
++		delete OS_IOS::get_singleton();
++	}
++}
+diff --git a/platform/ios/os_ios.mm b/platform/ios/os_ios.mm
+index 6aa35c5404e2fa5c3b97d6cb2dfb89b285b7d380..8f9dae8af853feb86573ccb84cd9fadb76f90076 100644
+--- a/platform/ios/os_ios.mm
++++ b/platform/ios/os_ios.mm
+@@ -32,6 +32,12 @@
+ 
+ #import "display_server_ios.h"
+ 
++#include "servers/display/display_server_embedded.h"
++
++#include <mach/machine.h>
++#include <sys/sysctl.h>
++#include <sys/types.h>
++
+ #ifdef IOS_ENABLED
+ 
+ OS_IOS *OS_IOS::get_singleton() {
+@@ -40,7 +46,10 @@ OS_IOS *OS_IOS::get_singleton() {
+ 
+ OS_IOS::OS_IOS() :
+ 		OS_AppleEmbedded() {
++#ifndef LIBGODOT_ENABLED
+ 	DisplayServerIOS::register_ios_driver();
++#endif
++	DisplayServerEmbedded::register_embedded_driver();
+ }
+ 
+ OS_IOS::~OS_IOS() {}
+diff --git a/platform/ios/platform_gl.h b/platform/ios/platform_gl.h
+index a3f97cf64f00e49c455cd8470c3e6c31b289d85d..c6fb551a5150f6a1fecc3a259ab75e3a61b210be 100644
+--- a/platform/ios/platform_gl.h
++++ b/platform/ios/platform_gl.h
+@@ -34,6 +34,16 @@
+ #ifndef GLES_API_ENABLED
+ #define GLES_API_ENABLED // Allow using GLES.
+ #endif
++#endif
+ 
++#ifndef ANGLE_ENABLED
+ #include <ES3/gl.h> // IWYU pragma: export.
+ #endif
++
++#if defined(EGL_STATIC)
++#include <thirdparty/angle/include/EGL/egl.h>
++#include <thirdparty/angle/include/EGL/eglext.h>
++#elif defined(ANGLE_ENABLED)
++#include <thirdparty/glad/glad/egl.h>
++#include <thirdparty/glad/glad/gl.h>
++#endif
+diff --git a/platform/macos/SCsub b/platform/macos/SCsub
+index d801c5787950ab9cd625d58ccb735e6cad90fb9d..7ffea1629807b8b9015150db2129e93810686930 100644
+--- a/platform/macos/SCsub
++++ b/platform/macos/SCsub
+@@ -11,6 +11,7 @@ files = [
+     "godot_application_delegate.mm",
+     "crash_handler_macos.mm",
+     "display_server_macos_base.mm",
++    "display_server_macos_embedded.mm",
+     "display_server_macos.mm",
+     "godot_button_view.mm",
+     "godot_content_view.mm",
+@@ -25,9 +26,10 @@ files = [
+     "native_menu_macos.mm",
+     "dir_access_macos.mm",
+     "tts_macos.mm",
+-    "rendering_context_driver_vulkan_macos.mm",
+     "gl_manager_macos_legacy.mm",
+     "godot_progress_view.mm",
++    "embedded_debugger.mm",
++    "embedded_gl_manager.mm",
+ ]
+ 
+ if env["angle"]:
+@@ -35,9 +37,6 @@ if env["angle"]:
+ 
+ if env.editor_build:
+     files += [
+-        "display_server_macos_embedded.mm",
+-        "embedded_debugger.mm",
+-        "embedded_gl_manager.mm",
+         "editor/embedded_game_view_plugin.mm",
+         "editor/embedded_process_macos.mm",
+     ]
+diff --git a/platform/macos/rendering_context_driver_vulkan_macos.mm b/platform/macos/api/api.cpp
+similarity index 63%
+rename from platform/macos/rendering_context_driver_vulkan_macos.mm
+rename to platform/macos/api/api.cpp
+index f95671526369091f7f80818ebe2348dbf6b0e905..745778e53cedbaeb99f95bd653299beeed05f040 100644
+--- a/platform/macos/rendering_context_driver_vulkan_macos.mm
++++ b/platform/macos/api/api.cpp
+@@ -1,5 +1,5 @@
+ /**************************************************************************/
+-/*  rendering_context_driver_vulkan_macos.mm                              */
++/*  api.cpp                                                               */
+ /**************************************************************************/
+ /*                         This file is part of:                          */
+ /*                             GODOT ENGINE                               */
+@@ -28,42 +28,25 @@
+ /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+ /**************************************************************************/
+ 
+-#import "rendering_context_driver_vulkan_macos.h"
++#include "api.h"
+ 
+-#ifdef VULKAN_ENABLED
++#ifdef MACOS_ENABLED
++#include "core/object/class_db.h"
++#include "drivers/apple/rendering_native_surface_apple.h"
+ 
+-#ifdef USE_VOLK
+-#include <volk.h>
+-#else
+-#include <vulkan/vulkan_metal.h>
+ #endif
+ 
+-const char *RenderingContextDriverVulkanMacOS::_get_platform_surface_extension() const {
+-	return VK_EXT_METAL_SURFACE_EXTENSION_NAME;
++void register_core_macos_api() {
++#ifdef MACOS_ENABLED
++	GDREGISTER_ABSTRACT_CLASS(RenderingNativeSurfaceApple);
++#endif
+ }
+ 
+-RenderingContextDriver::SurfaceID RenderingContextDriverVulkanMacOS::surface_create(const void *p_platform_data) {
+-	const WindowPlatformData *wpd = (const WindowPlatformData *)(p_platform_data);
+-
+-	VkMetalSurfaceCreateInfoEXT create_info = {};
+-	create_info.sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT;
+-	create_info.pLayer = *wpd->layer_ptr;
+-
+-	VkSurfaceKHR vk_surface = VK_NULL_HANDLE;
+-	VkResult err = vkCreateMetalSurfaceEXT(instance_get(), &create_info, get_allocation_callbacks(VK_OBJECT_TYPE_SURFACE_KHR), &vk_surface);
+-	ERR_FAIL_COND_V(err != VK_SUCCESS, SurfaceID());
+-
+-	Surface *surface = memnew(Surface);
+-	surface->vk_surface = vk_surface;
+-	return SurfaceID(surface);
++void unregister_core_macos_api() {
+ }
+ 
+-RenderingContextDriverVulkanMacOS::RenderingContextDriverVulkanMacOS() {
+-	// Does nothing.
++void register_macos_api() {
+ }
+ 
+-RenderingContextDriverVulkanMacOS::~RenderingContextDriverVulkanMacOS() {
+-	// Does nothing.
++void unregister_macos_api() {
+ }
+-
+-#endif // VULKAN_ENABLED
+diff --git a/drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.h b/platform/macos/api/api.h
+similarity index 77%
+rename from drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.h
+rename to platform/macos/api/api.h
+index 8e12bc163a64e3cfa4b523bda1b69673837ae2c9..9440cdc98658d81b7ae3b274c17e9aa527883da9 100644
+--- a/drivers/apple_embedded/rendering_context_driver_vulkan_apple_embedded.h
++++ b/platform/macos/api/api.h
+@@ -1,5 +1,5 @@
+ /**************************************************************************/
+-/*  rendering_context_driver_vulkan_apple_embedded.h                      */
++/*  api.h                                                                 */
+ /**************************************************************************/
+ /*                         This file is part of:                          */
+ /*                             GODOT ENGINE                               */
+@@ -30,26 +30,7 @@
+ 
+ #pragma once
+ 
+-#ifdef VULKAN_ENABLED
+-
+-#include "drivers/vulkan/rendering_context_driver_vulkan.h"
+-
+-#import <QuartzCore/CAMetalLayer.h>
+-
+-class RenderingContextDriverVulkanAppleEmbedded : public RenderingContextDriverVulkan {
+-private:
+-	virtual const char *_get_platform_surface_extension() const override final;
+-
+-protected:
+-	SurfaceID surface_create(const void *p_platform_data) override final;
+-
+-public:
+-	struct WindowPlatformData {
+-		CAMetalLayer *const *layer_ptr;
+-	};
+-
+-	RenderingContextDriverVulkanAppleEmbedded();
+-	~RenderingContextDriverVulkanAppleEmbedded();
+-};
+-
+-#endif // VULKAN_ENABLED
++void register_core_macos_api();
++void unregister_core_macos_api();
++void register_macos_api();
++void unregister_macos_api();
+diff --git a/platform/macos/display_server_macos.mm b/platform/macos/display_server_macos.mm
+index db61f0c430f4b05b88176446a0673614f1ebee03..56685e2620f1c6e551b11856a6f2176be4ea3d6a 100644
+--- a/platform/macos/display_server_macos.mm
++++ b/platform/macos/display_server_macos.mm
+@@ -84,7 +84,7 @@
+ #include "servers/rendering/rendering_device.h"
+ 
+ #if defined(VULKAN_ENABLED)
+-#import "rendering_context_driver_vulkan_macos.h"
++#import "drivers/apple/rendering_context_driver_vulkan_apple.h"
+ #endif
+ #if defined(METAL_ENABLED)
+ #import "drivers/metal/rendering_context_driver_metal.h"
+@@ -97,6 +97,8 @@
+ #import "macos_quartz_core_spi.h"
+ #endif
+ 
++#include "drivers/apple/rendering_native_surface_apple.h"
++
+ #include <AppKit/AppKit.h>
+ #import <Carbon/Carbon.h>
+ #import <Cocoa/Cocoa.h>
+@@ -184,31 +186,28 @@ DisplayServerEnums::WindowID DisplayServerMacOS::_create_window(DisplayServerEnu
+ 		}
+ 
+ #if defined(RD_ENABLED)
+-		if (rendering_context) {
+-			union {
+-#ifdef VULKAN_ENABLED
+-				RenderingContextDriverVulkanMacOS::WindowPlatformData vulkan;
+-#endif
+-#ifdef METAL_ENABLED
+-				RenderingContextDriverMetal::WindowPlatformData metal;
+-#endif
+-			} wpd;
+-#ifdef VULKAN_ENABLED
+-			if (rendering_driver == "vulkan") {
+-				wpd.vulkan.layer_ptr = (CAMetalLayer *const *)&layer;
+-			}
+-#endif
+-#ifdef METAL_ENABLED
+-			if (rendering_driver == "metal") {
+-				wpd.metal.layer = (__bridge CA::MetalLayer *)layer;
++		Ref<RenderingNativeSurfaceApple> apple_surface;
++		if (rendering_driver == "vulkan" || rendering_driver == "metal") {
++			apple_surface = RenderingNativeSurfaceApple::create((__bridge void *)layer);
++		}
++
++		if (!rendering_context) {
++			if (apple_surface.is_valid()) {
++				rendering_context = apple_surface->create_rendering_context(rendering_driver);
+ 			}
+-#endif
+-			Error err = rendering_context->window_create(window_id_counter, &wpd);
+ 
+-			if (err != OK) {
+-				AccessibilityServer::get_singleton()->window_destroy(id);
++			if (rendering_context) {
++				if (rendering_context->initialize() != OK) {
++					memdelete(rendering_context);
++					rendering_context = nullptr;
++					ERR_PRINT("Could not initialize " + rendering_driver);
++					return DisplayServerEnums::INVALID_WINDOW_ID;
++				}
+ 			}
++		}
+ 
++		if (rendering_context) {
++			Error err = rendering_context->window_create(window_id_counter, apple_surface);
+ 			ERR_FAIL_COND_V_MSG(err != OK, DisplayServerEnums::INVALID_WINDOW_ID, vformat("Can't create a %s context", rendering_driver));
+ 
+ 			rendering_context->window_set_size(window_id_counter, p_rect.size.width, p_rect.size.height);
+@@ -3796,6 +3795,13 @@ bool DisplayServerMacOS::mouse_process_popups(bool p_close) {
+ }
+ 
+ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t p_parent_window, Error &r_error) {
++	// The regular executable creates the application before initializing the display server,
++	// but a libgodot host may not have initialized AppKit yet.
++	if (NSApp == nil) {
++		[GodotApplication sharedApplication];
++		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
++	}
++
+ 	Input::get_singleton()->set_event_dispatch_function(_dispatch_input_events);
+ 
+ 	r_error = OK;
+@@ -3920,7 +3926,7 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, Display
+ 	}
+ #endif
+ 	if (rendering_driver == "vulkan") {
+-		rendering_context = memnew(RenderingContextDriverVulkanMacOS);
++		rendering_context = memnew(RenderingContextDriverVulkanApple);
+ 	}
+ #endif
+ #if defined(METAL_ENABLED)
+diff --git a/platform/macos/display_server_macos_embedded.h b/platform/macos/display_server_macos_embedded.h
+index b2d2f622bdd3e6e9cc7bed0a4c01bf699f310d00..143d81c633fe450470dd0a9342f50941e481c08a 100644
+--- a/platform/macos/display_server_macos_embedded.h
++++ b/platform/macos/display_server_macos_embedded.h
+@@ -121,6 +121,9 @@ public:
+ 
+ 	void _window_set_size(const Size2i p_size, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID);
+ 
++	void joy_add(int p_idx, const String &p_name);
++	void joy_del(int p_idx);
++
+ 	// MARK: - Events
+ 
+ 	virtual void process_events() override;
+diff --git a/platform/macos/display_server_macos_embedded.mm b/platform/macos/display_server_macos_embedded.mm
+index 83fdb6f5d5ba94bc810f881b1fbbccdfd821c899..5ce7333fa2ea344aada79693b2ceb8b6644081a4 100644
+--- a/platform/macos/display_server_macos_embedded.mm
++++ b/platform/macos/display_server_macos_embedded.mm
+@@ -54,11 +54,12 @@
+ #import "servers/rendering/rendering_device.h"
+ 
+ #if defined(VULKAN_ENABLED)
+-#import "rendering_context_driver_vulkan_macos.h"
++#import "drivers/apple/rendering_context_driver_vulkan_apple.h"
+ #endif // VULKAN_ENABLED
+ #if defined(METAL_ENABLED)
+ #import "drivers/metal/rendering_context_driver_metal.h"
+ #endif
++#include "drivers/apple/rendering_native_surface_apple.h"
+ #endif // RD_ENABLED
+ 
+ // Keep Quartz after rendering includes, as it includes system GL.h
+@@ -90,7 +91,7 @@ DisplayServerMacOSEmbedded::DisplayServerMacOSEmbedded(const String &p_rendering
+ 	}
+ #endif
+ 	if (rendering_driver == "vulkan") {
+-		rendering_context = memnew(RenderingContextDriverVulkanMacOS);
++		rendering_context = memnew(RenderingContextDriverVulkanApple);
+ 	}
+ #endif
+ #if defined(METAL_ENABLED)
+@@ -154,25 +155,12 @@ DisplayServerMacOSEmbedded::DisplayServerMacOSEmbedded(const String &p_rendering
+ 		layer = [CAMetalLayer new];
+ 		layer.anchorPoint = CGPointMake(0, 1);
+ 
+-		union {
+-#ifdef VULKAN_ENABLED
+-			RenderingContextDriverVulkanMacOS::WindowPlatformData vulkan;
+-#endif
+-#ifdef METAL_ENABLED
+-			RenderingContextDriverMetal::WindowPlatformData metal;
+-#endif
+-		} wpd;
+-#ifdef VULKAN_ENABLED
+-		if (rendering_driver == "vulkan") {
+-			wpd.vulkan.layer_ptr = (CAMetalLayer *const *)&layer;
+-		}
+-#endif
+-#ifdef METAL_ENABLED
+-		if (rendering_driver == "metal") {
+-			wpd.metal.layer = (__bridge CA::MetalLayer *)layer;
++		Ref<RenderingNativeSurfaceApple> apple_surface;
++		if (rendering_driver == "vulkan" || rendering_driver == "metal") {
++			apple_surface = RenderingNativeSurfaceApple::create((__bridge void *)layer);
+ 		}
+-#endif
+-		Error err = rendering_context->window_create(window_id_counter, &wpd);
++
++		Error err = rendering_context->window_create(window_id_counter, apple_surface);
+ 		ERR_FAIL_COND_MSG(err != OK, vformat("Can't create a %s context", rendering_driver));
+ 
+ 		Size2i render_size = _source_to_render_size(p_resolution);
+diff --git a/platform/macos/embedded_gl_manager.h b/platform/macos/embedded_gl_manager.h
+index b66876b6615013a6ab47321001e5844cc81371bc..ceae11d01747d6b5ec8cb85806ab945bcaed410d 100644
+--- a/platform/macos/embedded_gl_manager.h
++++ b/platform/macos/embedded_gl_manager.h
+@@ -109,6 +109,8 @@ public:
+ 	void set_vsync_enabled(bool p_enabled);
+ 	bool is_vsync_enabled() const { return vsync_enabled; }
+ 
++	uint64_t get_fbo(DisplayServerEnums::WindowID p_window_id) const;
++
+ 	void release_current();
+ 	void swap_buffers();
+ 
+diff --git a/platform/macos/embedded_gl_manager.mm b/platform/macos/embedded_gl_manager.mm
+index 50300547128bd03fd60f81f774cb7ee2558ec904..0765241ee266b26dd20825b68365f9d20561b4b9 100644
+--- a/platform/macos/embedded_gl_manager.mm
++++ b/platform/macos/embedded_gl_manager.mm
+@@ -149,13 +149,11 @@ void GLManagerEmbedded::window_resize(DisplayServerEnums::WindowID p_window_id,
+ 		glBindTexture(GL_TEXTURE_RECTANGLE, 0);
+ 	}
+ 	win.current_fb = 0;
+-	GLES3::TextureStorage::system_fbo = win.framebuffers[win.current_fb].fbo;
+ 	win.is_valid = true;
+ }
+ 
+ void GLManagerEmbedded::GLWindow::destroy_framebuffers() {
+ 	is_valid = false;
+-	GLES3::TextureStorage::system_fbo = 0;
+ 
+ 	for (FrameBuffer &fb : framebuffers) {
+ 		if (fb.fbo) {
+@@ -247,7 +245,6 @@ void GLManagerEmbedded::swap_buffers() {
+ 	win.layer.contents = (__bridge id)win.framebuffers[win.current_fb].surface;
+ 	[CATransaction commit];
+ 	win.current_fb = (win.current_fb + 1) % BUFFER_COUNT;
+-	GLES3::TextureStorage::system_fbo = win.framebuffers[win.current_fb].fbo;
+ }
+ 
+ Error GLManagerEmbedded::initialize() {
+@@ -308,6 +305,20 @@ void GLManagerEmbedded::set_vsync_enabled(bool p_enabled) {
+ 	}
+ }
+ 
++uint64_t GLManagerEmbedded::get_fbo(DisplayServerEnums::WindowID p_window_id) const {
++	if (current_window == p_window_id) {
++		return 0;
++	}
++
++	const GLWindowElement *el = windows.find(p_window_id);
++	if (el == nullptr) {
++		return 0;
++	}
++
++	const GLWindow &win = el->value();
++	return win.framebuffers[win.current_fb].fbo;
++}
++
+ GLManagerEmbedded::GLManagerEmbedded() {
+ 	display_semaphore = dispatch_semaphore_create(BUFFER_COUNT);
+ 
+diff --git a/platform/macos/gl_manager_macos_angle.h b/platform/macos/gl_manager_macos_angle.h
+index 7e97622d6cc03146f2967f4e305a1f2245f65f2d..d0656f64af0875b9ab0e316d23ce4067bc0d1fba 100644
+--- a/platform/macos/gl_manager_macos_angle.h
++++ b/platform/macos/gl_manager_macos_angle.h
+@@ -56,7 +56,7 @@ private:
+ 	virtual Vector<EGLint> _get_platform_context_attribs() const override;
+ 
+ public:
+-	void window_resize(DisplayServerEnums::WindowID p_window_id, int p_width, int p_height) {}
++	void window_resize(DisplayServerEnums::WindowID p_window_id, int p_width, int p_height) override {}
+ 
+ 	GLManagerANGLE_MacOS() {}
+ 	~GLManagerANGLE_MacOS() {}
+diff --git a/platform/macos/os_macos.h b/platform/macos/os_macos.h
+index 978a500be10d8303039954524e4b6a802bd4205d..13060dc32d084eb3b1f3f4cd6dead0b34bf2308b 100644
+--- a/platform/macos/os_macos.h
++++ b/platform/macos/os_macos.h
+@@ -225,3 +225,13 @@ public:
+ };
+ 
+ #endif
++
++#ifdef LIBGODOT_ENABLED
++class OS_MacOS_LibGodot : public OS_MacOS {
++public:
++	virtual void run() override;
++
++	OS_MacOS_LibGodot(const char *p_execpath, int p_argc, char **p_argv);
++};
++
++#endif
+diff --git a/platform/macos/os_macos.mm b/platform/macos/os_macos.mm
+index c07c9e28c7d28dea62711c548ed8045e6e0148a8..457dd7f6495d8b6f92d12afdefa75ed925d7765b 100644
+--- a/platform/macos/os_macos.mm
++++ b/platform/macos/os_macos.mm
+@@ -50,6 +50,7 @@
+ #include "core/version_generated.gen.h"
+ #include "drivers/apple/os_log_logger.h"
+ #include "main/main.h"
++#include "servers/display/display_server_embedded.h"
+ 
+ #ifdef SDL_ENABLED
+ #include "drivers/sdl/joypad_sdl.h"
+@@ -1341,3 +1342,62 @@ OS_MacOS_Embedded::OS_MacOS_Embedded(const char *p_execpath, int p_argc, char **
+ }
+ 
+ #endif
++
++// MARK: - OS_MacOS_LibGodot
++
++#ifdef LIBGODOT_ENABLED
++
++void OS_MacOS_LibGodot::run() {
++	CFRunLoopGetCurrent();
++
++	@autoreleasepool {
++		Error err = Main::setup(execpath, argc, argv);
++		if (err != OK) {
++			if (err == ERR_HELP) {
++				return set_exit_code(EXIT_SUCCESS);
++			}
++			return set_exit_code(EXIT_FAILURE);
++		}
++	}
++
++	int ret;
++	@autoreleasepool {
++		ret = Main::start();
++	}
++
++	if (ret == EXIT_SUCCESS && main_loop) {
++		godot_init_profiler();
++		@autoreleasepool {
++			main_loop->initialize();
++		}
++
++		while (true) {
++			@autoreleasepool {
++				@try {
++					if (Input::get_singleton()) {
++						Input::get_singleton()->flush_buffered_events();
++					}
++
++					if (Main::iteration()) {
++						break;
++					}
++
++					CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, 0);
++				} @catch (NSException *exception) {
++					ERR_PRINT("NSException: " + String::utf8([exception reason].UTF8String));
++				}
++			}
++		}
++
++		main_loop->finalize();
++	}
++
++	Main::cleanup();
++}
++
++OS_MacOS_LibGodot::OS_MacOS_LibGodot(const char *p_execpath, int p_argc, char **p_argv) :
++		OS_MacOS(p_execpath, p_argc, p_argv) {
++	DisplayServerEmbedded::register_embedded_driver();
++}
++
++#endif
+diff --git a/platform/visionos/api/api.cpp b/platform/visionos/api/api.cpp
+index 2b6b89a89f7307ab1efa9dc0fa3acf25e74b3437..a50eadff4f883cfad604dcb4a4d67a1d0bd2e713 100644
+--- a/platform/visionos/api/api.cpp
++++ b/platform/visionos/api/api.cpp
+@@ -46,3 +46,9 @@ void register_visionos_api() {}
+ void unregister_visionos_api() {}
+ 
+ #endif // VISIONOS_ENABLED
++
++void register_core_visionos_api() {
++}
++
++void unregister_core_visionos_api() {
++}
+diff --git a/platform/visionos/api/api.h b/platform/visionos/api/api.h
+index 3b4230d06a826ca2cb4dbf2919c07ef2aeb291e2..0c216f67587a23ca4dea9409a84c622f7efdc3fe 100644
+--- a/platform/visionos/api/api.h
++++ b/platform/visionos/api/api.h
+@@ -37,3 +37,6 @@ extern void godot_apple_embedded_plugins_deinitialize();
+ 
+ void register_visionos_api();
+ void unregister_visionos_api();
++
++void register_core_visionos_api();
++void unregister_core_visionos_api();
+diff --git a/platform_methods.py b/platform_methods.py
+index 4211fe18f28ff12af0d058ceb17327b389b4e1a0..8dc93b7563edddd8e6d6f982c35af3845ee7ff51 100644
+--- a/platform_methods.py
++++ b/platform_methods.py
+@@ -17,7 +17,7 @@ compatibility_platform_aliases = {
+ }
+ 
+ # CPU architecture options.
+-architectures = ["x86_32", "x86_64", "arm32", "arm64", "rv64", "ppc64", "wasm32", "loongarch64"]
++architectures = ["x86_32", "x86_64", "x86_64h", "arm32", "arm64", "arm64h", "rv64", "ppc64", "wasm32", "loongarch64"]
+ architecture_aliases = {
+     "x86": "x86_32",
+     "x64": "x86_64",
+diff --git a/servers/display/display_server_embedded.cpp b/servers/display/display_server_embedded.cpp
+index d9165e7c508a3a9da4d5542856263a6715e9d57f..09c35b3b3a583712642469f10bd4d63b617a70fb 100644
+--- a/servers/display/display_server_embedded.cpp
++++ b/servers/display/display_server_embedded.cpp
+@@ -527,13 +527,17 @@ DisplayServerEnums::WindowID DisplayServerEmbedded::create_native_window(Ref<Ren
+ 
+ #if defined(GLES3_ENABLED)
+ 	if (gl_manager) {
++#if defined(IOS_ENABLED)
++		RasterizerGLES3::make_current(false);
++#else
++		RasterizerGLES3::make_current(true);
++#endif
+ 		if (gl_manager->window_create(window_id, p_native_surface, 0, 0) != OK) {
+ 			rollback_window();
+ 			ERR_PRINT("GL manager failed to create window.");
+ 			return DisplayServerEnums::INVALID_WINDOW_ID;
+ 		}
+ 		gl_manager->window_make_current(window_id);
+-		RasterizerGLES3::make_current(false);
+ 		return window_id;
+ 	}
+ #endif
+diff --git a/servers/rendering/renderer_rd/effects/metal_fx.cpp b/servers/rendering/renderer_rd/effects/metal_fx.cpp
+index 4076d0bee50470b58701db003fff4ae1a2024456..cfc5f8ffd2116ab86a46444f32af86d1e1120025 100644
+--- a/servers/rendering/renderer_rd/effects/metal_fx.cpp
++++ b/servers/rendering/renderer_rd/effects/metal_fx.cpp
+@@ -28,7 +28,7 @@
+ /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+ /**************************************************************************/
+ 
+-#ifdef METAL_ENABLED
++#if defined(METAL_ENABLED) && !defined(IOS_SIMULATOR)
+ 
+ #include "metal_fx.h"
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+index 42050bd15299b11914954e35228dd01c3cd4b056..32bcd23bda8f85406b4a4f4ebbf345068ea7d334 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -5411,11 +5411,13 @@ RenderForwardClustered::~RenderForwardClustered() {
+ 		fsr2_effect = nullptr;
+ 	}
+ 
+-#ifdef METAL_MFXTEMPORAL_ENABLED
++#if defined(METAL_MFXTEMPORAL_ENABLED)
++#if !defined(IOS_SIMULATOR)
+ 	if (mfx_temporal_effect) {
+ 		memdelete(mfx_temporal_effect);
+ 		mfx_temporal_effect = nullptr;
+ 	}
++#endif
+ 
+ 	if (motion_vectors_store) {
+ 		memdelete(motion_vectors_store);
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
+index 48766aa9b3e1b9a684b2fd873dabbf17a30117cc..1e7b61aa8dc9cced15c3457be3f60703df6b837c 100644
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
+@@ -37,7 +37,7 @@
+ #include "servers/rendering/rendering_device.h"
+ #include "servers/rendering/storage/render_scene_buffers.h"
+ 
+-#ifdef METAL_ENABLED
++#if defined(METAL_ENABLED) && !defined(IOS_SIMULATOR)
+ #include "servers/rendering/renderer_rd/effects/metal_fx.h"
+ #endif
+ 
+diff --git a/thirdparty/sdl/core/ios/SDL_iosdevice.m b/thirdparty/sdl/core/ios/SDL_iosdevice.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8a2110cbe9b32f3400d71c269ed5042cd0f127d
+--- /dev/null
++++ b/thirdparty/sdl/core/ios/SDL_iosdevice.m
+@@ -0,0 +1,36 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++#include "SDL_internal.h"
++
++#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_TVOS)
++
++#import <UIKit/UIKit.h>
++
++bool SDL_IsIPad(void) {
++	return [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
++}
++
++bool SDL_IsAppleTV(void) {
++	return [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomTV;
++}
++
++#endif // SDL_PLATFORM_IOS || SDL_PLATFORM_TVOS
+diff --git a/thirdparty/sdl/hidapi/ios/hid.m b/thirdparty/sdl/hidapi/ios/hid.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..3592ba1421aea3670efc4cb5ce1b6fa2f374dda3
+--- /dev/null
++++ b/thirdparty/sdl/hidapi/ios/hid.m
+@@ -0,0 +1,197 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++#include "SDL_internal.h"
++
++#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_TVOS)
++
++#define hid_close                    PLATFORM_hid_close
++#define hid_device                   PLATFORM_hid_device
++#define hid_device_                  PLATFORM_hid_device_
++#define hid_enumerate                PLATFORM_hid_enumerate
++#define hid_error                    PLATFORM_hid_error
++#define hid_exit                     PLATFORM_hid_exit
++#define hid_free_enumeration         PLATFORM_hid_free_enumeration
++#define hid_get_device_info          PLATFORM_hid_get_device_info
++#define hid_get_feature_report       PLATFORM_hid_get_feature_report
++#define hid_get_indexed_string       PLATFORM_hid_get_indexed_string
++#define hid_get_input_report         PLATFORM_hid_get_input_report
++#define hid_get_manufacturer_string  PLATFORM_hid_get_manufacturer_string
++#define hid_get_product_string       PLATFORM_hid_get_product_string
++#define hid_get_report_descriptor    PLATFORM_hid_get_report_descriptor
++#define hid_get_serial_number_string PLATFORM_hid_get_serial_number_string
++#define hid_init                     PLATFORM_hid_init
++#define hid_open_path                PLATFORM_hid_open_path
++#define hid_open                     PLATFORM_hid_open
++#define hid_read                     PLATFORM_hid_read
++#define hid_read_timeout             PLATFORM_hid_read_timeout
++#define hid_send_feature_report      PLATFORM_hid_send_feature_report
++#define hid_set_nonblocking          PLATFORM_hid_set_nonblocking
++#define hid_version                  PLATFORM_hid_version
++#define hid_version_str              PLATFORM_hid_version_str
++#define hid_write                    PLATFORM_hid_write
++
++#include "../hidapi/hidapi.h"
++
++struct hid_device_ {
++	int unused;
++};
++
++int HID_API_EXPORT HID_API_CALL hid_init(void) {
++	return 0;
++}
++
++int HID_API_EXPORT HID_API_CALL hid_exit(void) {
++	return 0;
++}
++
++struct hid_device_info HID_API_EXPORT *HID_API_CALL hid_enumerate(unsigned short p_vendor_id, unsigned short p_product_id) {
++	(void)p_vendor_id;
++	(void)p_product_id;
++	return NULL;
++}
++
++void HID_API_EXPORT HID_API_CALL hid_free_enumeration(struct hid_device_info *p_devs) {
++	(void)p_devs;
++}
++
++HID_API_EXPORT hid_device *HID_API_CALL hid_open(unsigned short p_vendor_id, unsigned short p_product_id, const wchar_t *p_serial_number) {
++	(void)p_vendor_id;
++	(void)p_product_id;
++	(void)p_serial_number;
++	return NULL;
++}
++
++HID_API_EXPORT hid_device *HID_API_CALL hid_open_path(const char *p_path) {
++	(void)p_path;
++	return NULL;
++}
++
++int HID_API_EXPORT HID_API_CALL hid_write(hid_device *p_dev, const unsigned char *p_data, size_t p_length) {
++	(void)p_dev;
++	(void)p_data;
++	(void)p_length;
++	return -1;
++}
++
++int HID_API_EXPORT HID_API_CALL hid_read_timeout(hid_device *p_dev, unsigned char *p_data, size_t p_length, int p_milliseconds) {
++	(void)p_dev;
++	(void)p_data;
++	(void)p_length;
++	(void)p_milliseconds;
++	return -1;
++}
++
++int HID_API_EXPORT HID_API_CALL hid_read(hid_device *p_dev, unsigned char *p_data, size_t p_length) {
++	return hid_read_timeout(p_dev, p_data, p_length, 0);
++}
++
++int HID_API_EXPORT HID_API_CALL hid_set_nonblocking(hid_device *p_dev, int p_nonblock) {
++	(void)p_dev;
++	(void)p_nonblock;
++	return -1;
++}
++
++int HID_API_EXPORT HID_API_CALL hid_send_feature_report(hid_device *p_dev, const unsigned char *p_data, size_t p_length) {
++	(void)p_dev;
++	(void)p_data;
++	(void)p_length;
++	return -1;
++}
++
++int HID_API_EXPORT HID_API_CALL hid_get_feature_report(hid_device *p_dev, unsigned char *p_data, size_t p_length) {
++	(void)p_dev;
++	(void)p_data;
++	(void)p_length;
++	return -1;
++}
++
++int HID_API_EXPORT HID_API_CALL hid_get_input_report(hid_device *p_dev, unsigned char *p_data, size_t p_length) {
++	(void)p_dev;
++	(void)p_data;
++	(void)p_length;
++	return -1;
++}
++
++void HID_API_EXPORT HID_API_CALL hid_close(hid_device *p_dev) {
++	(void)p_dev;
++}
++
++int HID_API_EXPORT_CALL hid_get_manufacturer_string(hid_device *p_dev, wchar_t *p_string, size_t p_maxlen) {
++	(void)p_dev;
++	(void)p_string;
++	(void)p_maxlen;
++	return -1;
++}
++
++int HID_API_EXPORT_CALL hid_get_product_string(hid_device *p_dev, wchar_t *p_string, size_t p_maxlen) {
++	(void)p_dev;
++	(void)p_string;
++	(void)p_maxlen;
++	return -1;
++}
++
++int HID_API_EXPORT_CALL hid_get_serial_number_string(hid_device *p_dev, wchar_t *p_string, size_t p_maxlen) {
++	(void)p_dev;
++	(void)p_string;
++	(void)p_maxlen;
++	return -1;
++}
++
++struct hid_device_info HID_API_EXPORT *HID_API_CALL hid_get_device_info(hid_device *p_dev) {
++	(void)p_dev;
++	return NULL;
++}
++
++int HID_API_EXPORT_CALL hid_get_indexed_string(hid_device *p_dev, int p_string_index, wchar_t *p_string, size_t p_maxlen) {
++	(void)p_dev;
++	(void)p_string_index;
++	(void)p_string;
++	(void)p_maxlen;
++	return -1;
++}
++
++int HID_API_EXPORT_CALL hid_get_report_descriptor(hid_device *p_dev, unsigned char *p_buf, size_t p_buf_size) {
++	(void)p_dev;
++	(void)p_buf;
++	(void)p_buf_size;
++	return -1;
++}
++
++HID_API_EXPORT const wchar_t *HID_API_CALL hid_error(hid_device *p_dev) {
++	(void)p_dev;
++	return L"iOS HIDAPI backend is unavailable";
++}
++
++HID_API_EXPORT const struct hid_api_version *HID_API_CALL hid_version(void) {
++	static const struct hid_api_version version = { HID_API_VERSION_MAJOR, HID_API_VERSION_MINOR, HID_API_VERSION_PATCH };
++	return &version;
++}
++
++HID_API_EXPORT const char *HID_API_CALL hid_version_str(void) {
++	return HID_API_VERSION_STR;
++}
++
++void hid_ble_scan(int p_start) {
++	(void)p_start;
++}
++
++#endif // SDL_PLATFORM_IOS || SDL_PLATFORM_TVOS

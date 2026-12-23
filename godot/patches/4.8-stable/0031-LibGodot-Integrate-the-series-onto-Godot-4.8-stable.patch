@@ -1,0 +1,693 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nitro-ui-godot <noreply@localhost>
+Date: Wed, 23 Dec 2026 11:13:50 +0700
+Subject: [PATCH 31/32] LibGodot: Integrate the series onto Godot 4.8-stable
+
+Carries the conflict resolutions from the merge commits of
+migeran_libgodot_master (which a linear patch series cannot express), plus:
+
+- core/object: keep 4.8's thread-safe SafeFlag class initialization and reset
+  the flag when a class is deinitialized for reinitialization.
+- drivers/egl: keep Migeran's explicit config matching, but request desktop GL
+  first and GLES3 second, as 4.8-stable does.
+- text_server_adv: drop HarfBuzz sources that no longer exist in 4.8's copy.
+---
+ core/extension/godot_instance.cpp             |  9 +-
+ core/object/object.cpp                        |  6 +-
+ core/object/object.h                          | 18 ++--
+ drivers/egl/egl_manager.cpp                   | 98 +++++++------------
+ drivers/egl/egl_manager.h                     |  2 +-
+ drivers/gl_context/SCsub                      |  2 +-
+ drivers/gles3/rasterizer_gles3.cpp            | 15 ++-
+ drivers/gles3/rasterizer_gles3.h              |  2 +-
+ drivers/gles3/storage/texture_storage.cpp     |  3 +-
+ drivers/gles3/storage/texture_storage.h       |  3 +-
+ .../vulkan/rendering_device_driver_vulkan.cpp |  2 +
+ main/main.cpp                                 |  8 ++
+ modules/text_server_adv/SCsub                 |  2 -
+ platform/android/api/api.cpp                  | 42 ++++++++
+ platform/ios/api/api.cpp                      |  6 --
+ platform/linuxbsd/libgodot_linuxbsd.cpp       |  6 +-
+ platform/macos/libgodot_macos.mm              |  7 +-
+ platform/visionos/api/api.cpp                 |  6 --
+ platform/visionos/api/api.h                   |  2 -
+ platform/windows/libgodot_windows.cpp         |  9 +-
+ servers/rendering/gl_manager.h                |  3 +-
+ 21 files changed, 133 insertions(+), 118 deletions(-)
+
+diff --git a/core/extension/godot_instance.cpp b/core/extension/godot_instance.cpp
+index 0a0b50ec225ab43ca53539964fc2b72d405cf0de..f056605742f4352a82e5f3bdf5d737705c4237ea 100644
+--- a/core/extension/godot_instance.cpp
++++ b/core/extension/godot_instance.cpp
+@@ -56,8 +56,9 @@ GodotInstance::GodotInstance() {
+ GodotInstance::~GodotInstance() {
+ }
+ 
+-bool GodotInstance::initialize(GDExtensionInitializationFunction p_init_func) {
++bool GodotInstance::initialize(GDExtensionInitializationFunction p_init_func, GodotInstanceCallbacks *p_callbacks) {
+ 	GODOT_INSTANCE_LOG("Godot Instance initialization");
++	callbacks = p_callbacks;
+ 	GDExtensionManager *gdextension_manager = GDExtensionManager::get_singleton();
+ 	GDExtensionPtr<const GDExtensionInitializationFunction> ptr((const GDExtensionInitializationFunction *)&p_init_func);
+ 	GDExtensionManager::LoadStatus status = gdextension_manager->load_extension_from_function("libgodot://main", ptr);
+@@ -71,10 +72,12 @@ bool GodotInstance::initialize(GDExtensionInitializationFunction p_init_func) {
+ 
+ bool GodotInstance::start() {
+ 	GODOT_INSTANCE_LOG("GodotInstance::start()");
++	CALL_CB(before_setup2);
+ 	Error err = Main::setup2();
+ 	if (err != OK) {
+ 		return false;
+ 	}
++	CALL_CB(before_start);
+ 	if (Main::start() != EXIT_SUCCESS) {
+ 		return false;
+ 	}
+@@ -83,6 +86,7 @@ bool GodotInstance::start() {
+ 	if (main_loop) {
+ 		started = true;
+ 		main_loop->initialize();
++		CALL_CB(after_start);
+ 	}
+ 	return true;
+ }
+@@ -95,6 +99,9 @@ bool GodotInstance::iteration() {
+ 	if (!started) {
+ 		return true;
+ 	}
++	if (callbacks) {
++		callbacks->before_iteration(this);
++	}
+ 	DisplayServer::get_singleton()->process_events();
+ 	bool exit = Main::iteration();
+ 	if (callbacks) {
+diff --git a/core/object/object.cpp b/core/object/object.cpp
+index 35f18db787e3b4b315f7f41abc0929d5c42990e6..c3a787173f54c6e643c17f0f9efb1cdf5b7a4652 100644
+--- a/core/object/object.cpp
++++ b/core/object/object.cpp
+@@ -1770,13 +1770,13 @@ Variant Object::_get_indexed_bind(const NodePath &p_name) const {
+ }
+ 
+ void Object::initialize_class(bool p_deinit) {
+-	static bool initialized = false;
++	static SafeFlag initialized;
+ 	if (p_deinit) {
+-		initialized = false;
++		initialized.clear();
+ 		get_gdtype_static_mutable(p_deinit);
+ 		return;
+ 	}
+-	if (likely(initialized)) {
++	if (likely(initialized.is_set())) {
+ 		return;
+ 	}
+ 
+diff --git a/core/object/object.h b/core/object/object.h
+index 62c895d2ce5e6d5927e16f08724071ce7976bb11..c7e8212ae8bd0d63a595985a62afb05d7e719489 100644
+--- a/core/object/object.h
++++ b/core/object/object.h
+@@ -250,12 +250,12 @@ private: \
+ \
+ 	static GDType &get_gdtype_static_mutable(bool p_deinit = false) { \
+ 		static GDType *gdtype = nullptr; \
+-		static bool initialized = false; \
++		static SafeFlag initialized; \
+ 		if (p_deinit) { \
+-			initialized = false; \
++			initialized.clear(); \
+ 			return *gdtype; \
+ 		} \
+-		if (likely(initialized)) { \
++		if (likely(initialized.is_set())) { \
+ 			return *gdtype; \
+ 		} \
+ \
+@@ -291,13 +291,13 @@ protected: \
+ \
+ public: \
+ 	static void initialize_class(bool p_deinit = false) { \
+-		static bool initialized = false; \
++		static SafeFlag initialized; \
+ 		if (p_deinit) { \
+-			initialized = false; \
++			initialized.clear(); \
+ 			get_gdtype_static_mutable(p_deinit); \
+ 			return; \
+ 		} \
+-		if (likely(initialized)) { \
++		if (likely(initialized.is_set())) { \
+ 			return; \
+ 		} \
+ \
+@@ -464,12 +464,12 @@ private:
+ 
+ 	static GDType &get_gdtype_static_mutable(bool p_deinit = false) {
+ 		static GDType *gdtype = nullptr;
+-		static bool initialized = false;
++		static SafeFlag initialized;
+ 		if (p_deinit) {
+-			initialized = false;
++			initialized.clear();
+ 			return *gdtype;
+ 		}
+-		if (likely(initialized)) {
++		if (likely(initialized.is_set())) {
+ 			return *gdtype;
+ 		}
+ 
+diff --git a/drivers/egl/egl_manager.cpp b/drivers/egl/egl_manager.cpp
+index 66f259c75d8a90e5c534f651f726449f5a85e661..8ea10a12dadb696282289ae83ddb2441717f550d 100644
+--- a/drivers/egl/egl_manager.cpp
++++ b/drivers/egl/egl_manager.cpp
+@@ -222,14 +222,6 @@ const EGLConfigRequirements config_reqs[] = {
+ 	{ 8, 8, 8, 8, 16, 0 },
+ };
+ 
+-EGLint config_attribs[] = {
+-	EGL_RED_SIZE, 4,
+-	EGL_GREEN_SIZE, 4,
+-	EGL_BLUE_SIZE, 4,
+-	EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+-	EGL_NONE
+-};
+-
+ static EGLint findConfigAttrib(EGLDisplay p_display, EGLConfig p_config, int p_attribute, int p_default_value) {
+ 	EGLint value;
+ 	if (eglGetConfigAttrib(p_display, p_config, p_attribute, &value)) {
+@@ -263,69 +255,44 @@ static int findMatchingConfig(EGLDisplay p_display, EGLConfigRequirements req, V
+ }
+ 
+ Error EGLManager::_gldisplay_create_context(GLDisplay &p_gldisplay) {
+-	// EGLint attribs[] = {
+-	// 	EGL_RED_SIZE,
+-	// 	1,
+-	// 	EGL_BLUE_SIZE,
+-	// 	1,
+-	// 	EGL_GREEN_SIZE,
+-	// 	1,
+-	// 	EGL_DEPTH_SIZE,
+-	// 	24,
+-	// 	EGL_NONE,
+-	// };
+-
+-	// EGLint attribs_layered[] = {
+-	// 	EGL_RED_SIZE,
+-	// 	8,
+-	// 	EGL_GREEN_SIZE,
+-	// 	8,
+-	// 	EGL_GREEN_SIZE,
+-	// 	8,
+-	// 	EGL_ALPHA_SIZE,
+-	// 	8,
+-	// 	EGL_DEPTH_SIZE,
+-	// 	24,
+-	// 	EGL_NONE,
+-	// };
+-
+-	// EGLint config_count = 0;
+-
+-	// if (OS::get_singleton()->is_layered_allowed()) {
+-	// 	eglChooseConfig(p_gldisplay.egl_display, attribs_layered, &p_gldisplay.egl_config, 1, &config_count);
+-	// } else {
+-	// 	eglChooseConfig(p_gldisplay.egl_display, attribs, &p_gldisplay.egl_config, 1, &config_count);
+-	// }
+-
+-	{
+-		EGLint numConfigs;
+-		if (!eglChooseConfig(p_gldisplay.egl_display, config_attribs, nullptr, 0, &numConfigs)) {
+-			int error = eglGetError();
+-			ERR_FAIL_V_MSG(ERR_BUG, vformat("Unable to retrieve the count of matching configs: %d", error));
+-		}
+-		if (numConfigs < 1) {
+-			ERR_FAIL_V_MSG(ERR_BUG, "No matching configs retrieved");
++	// Try desktop GL first, then GLES3.
++	const EGLint renderable_types[] = { EGL_OPENGL_BIT, EGL_OPENGL_ES3_BIT };
++	bool config_found = false;
++	for (EGLint renderable_type : renderable_types) {
++		const EGLint config_attribs[] = {
++			EGL_RED_SIZE, 4,
++			EGL_GREEN_SIZE, 4,
++			EGL_BLUE_SIZE, 4,
++			EGL_RENDERABLE_TYPE, renderable_type,
++			EGL_NONE
++		};
++
++		EGLint config_count = 0;
++		if (!eglChooseConfig(p_gldisplay.egl_display, config_attribs, nullptr, 0, &config_count) || config_count < 1) {
++			eglGetError(); // Clear the error, the next renderable type may still match.
++			continue;
+ 		}
+ 
+ 		Vector<EGLConfig> configs;
+-		configs.resize(numConfigs);
+-		if (!eglChooseConfig(p_gldisplay.egl_display, config_attribs, configs.ptrw(), numConfigs, &numConfigs)) {
+-			int error = eglGetError();
+-			ERR_FAIL_V_MSG(ERR_BUG, vformat("Unable to retrieve the matching configs: %d", error));
++		configs.resize(config_count);
++		if (!eglChooseConfig(p_gldisplay.egl_display, config_attribs, configs.ptrw(), config_count, &config_count)) {
++			ERR_FAIL_V_MSG(ERR_BUG, vformat("Unable to retrieve the matching EGL configs: %d", eglGetError()));
+ 		}
++		configs.resize(config_count);
+ 
+-		int matchingConfig = -1;
+-		for (EGLConfigRequirements req : config_reqs) {
+-			matchingConfig = findMatchingConfig(p_gldisplay.egl_display, req, configs);
+-			if (matchingConfig >= 0) {
++		for (const EGLConfigRequirements &req : config_reqs) {
++			int matching_config = findMatchingConfig(p_gldisplay.egl_display, req, configs);
++			if (matching_config >= 0) {
++				p_gldisplay.egl_config = configs[matching_config];
++				config_found = true;
+ 				break;
+ 			}
+ 		}
+-		if (matchingConfig < 0) {
+-			ERR_FAIL_V_MSG(ERR_BUG, "Unable to find a matching configuration.");
++		if (config_found) {
++			break;
+ 		}
+-		p_gldisplay.egl_config = configs[matchingConfig];
+ 	}
++	ERR_FAIL_COND_V_MSG(!config_found, ERR_UNCONFIGURED, "Unable to find a matching EGL configuration.");
+ 
+ 	Vector<EGLint> context_attribs = _get_platform_context_attribs();
+ 	p_gldisplay.egl_context = eglCreateContext(p_gldisplay.egl_display, p_gldisplay.egl_config, EGL_NO_CONTEXT, (context_attribs.size() > 0) ? context_attribs.ptr() : nullptr);
+@@ -358,9 +325,9 @@ int EGLManager::display_get_native_visual_id(void *p_display) {
+ 	return native_visual_id;
+ }
+ 
+-Error EGLManager::window_create(DisplayServerEnums::WindowID p_window_id, void *p_native_id, int p_width, int p_height) {
+-	ERR_FAIL_NULL_V_MSG(p_native_id, FAILED, "Invalid native surface");
+-	return window_create(p_window_id, nullptr, p_native_id, p_width, p_height);
++Error EGLManager::window_create(DisplayServerEnums::WindowID p_window_id, Ref<RenderingNativeSurface> p_native_surface, int p_width, int p_height) {
++	ERR_FAIL_COND_V_MSG(!p_native_surface.is_valid(), FAILED, "Invalid native surface");
++	return window_create(p_window_id, nullptr, p_native_surface->get_native_id(), p_width, p_height);
+ }
+ 
+ Error EGLManager::window_create(DisplayServerEnums::WindowID p_window_id, void *p_display, void *p_native_window, int p_width, int p_height) {
+@@ -682,6 +649,9 @@ EGLManager::~EGLManager() {
+ 		eglTerminate(disp.egl_display);
+ 	}
+ 	windows.reset();
++#if defined(ANDROID_ENABLED) && defined(GLAD_ENABLED) && !defined(EGL_STATIC)
++	gladLoaderUnloadEGL();
++#endif
+ 	displays.reset();
+ 	current_window = nullptr;
+ }
+diff --git a/drivers/egl/egl_manager.h b/drivers/egl/egl_manager.h
+index 982c80911e70be8d5b2a7f2c75583cb35be032de..c7181a9ed3b16de7e5bd794303d9c88e3db19057 100644
+--- a/drivers/egl/egl_manager.h
++++ b/drivers/egl/egl_manager.h
+@@ -96,7 +96,7 @@ public:
+ 
+ 	Error open_display(void *p_display) override;
+ 	Error window_create(DisplayServerEnums::WindowID p_window_id, void *p_display, void *p_native_window, int p_width, int p_height);
+-	Error window_create(DisplayServerEnums::WindowID p_window_id, void *p_native_id, int p_width, int p_height) override;
++	Error window_create(DisplayServerEnums::WindowID p_window_id, Ref<RenderingNativeSurface> p_native_surface, int p_width, int p_height) override;
+ 
+ 	void window_resize(DisplayServerEnums::WindowID p_window_id, int p_width, int p_height) override {}
+ 	void window_destroy(DisplayServerEnums::WindowID p_window_id) override;
+diff --git a/drivers/gl_context/SCsub b/drivers/gl_context/SCsub
+index 3a0eb8f04a4d4df89618b172488931a8b67d6df2..cc81f2c5d7df30f4a2ac83cae40354470550cfd4 100644
+--- a/drivers/gl_context/SCsub
++++ b/drivers/gl_context/SCsub
+@@ -3,7 +3,7 @@ from misc.utility.scons_hints import *
+ 
+ Import("env")
+ 
+-if env["platform"] in ["macos", "windows", "linuxbsd"] or env["angle_libs"] != "":
++if env["platform"] in ["macos", "windows", "linuxbsd", "android"] or env["angle_libs"] != "":
+     # Thirdparty source files
+     thirdparty_dir = "#thirdparty/glad/"
+     thirdparty_sources = ["gl.c", "egl.c"]
+diff --git a/drivers/gles3/rasterizer_gles3.cpp b/drivers/gles3/rasterizer_gles3.cpp
+index 5d39dfddbaddc791c5a1103b98524a8f01ea532a..4c3c90ddf2242d65cd6da669550f9fad10d8a7c2 100644
+--- a/drivers/gles3/rasterizer_gles3.cpp
++++ b/drivers/gles3/rasterizer_gles3.cpp
+@@ -463,7 +463,7 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
+ 	ERR_FAIL_NULL(rt);
+ 
+ 	// We normally render to the render target upside down, so flip Y when blitting to the screen.
+-	bool flip_y = true;
++	bool flip_y = DisplayServer::get_singleton()->is_rendering_flipped();
+ 	bool linear_to_srgb = false;
+ 	if (rt->overridden.color.is_valid()) {
+ 		// If we've overridden the render target's color texture, that means we
+@@ -485,7 +485,7 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
+ 	}
+ #endif
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++	glBindFramebuffer(GL_FRAMEBUFFER, DisplayServer::get_singleton()->window_get_native_handle(DisplayServerEnums::OPENGL_FBO, p_screen));
+ 
+ 	if (p_first) {
+ 		if (p_blit.dst_rect.position != Vector2() || p_blit.dst_rect.size != rt->size) {
+@@ -544,14 +544,19 @@ void RasterizerGLES3::blit_render_targets_to_screen(DisplayServerEnums::WindowID
+ 	}
+ }
+ 
+-void RasterizerGLES3::set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter) {
++void RasterizerGLES3::set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, DisplayServerEnums::WindowID p_screen, bool p_use_filter) {
+ 	if (p_image.is_null() || p_image->is_empty()) {
+ 		return;
+ 	}
+ 
+-	Size2i win_size = DisplayServer::get_singleton()->window_get_size();
++	Size2i win_size = DisplayServer::get_singleton()->window_get_size(p_screen);
+ 
+-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
++		// This is currently needed for GLES to keep the current window being rendered to up to date
++		DisplayServer::get_singleton()->gl_window_make_current(p_screen);
++	}
++
++	glBindFramebuffer(GL_FRAMEBUFFER, DisplayServer::get_singleton()->window_get_native_handle(DisplayServerEnums::OPENGL_FBO, p_screen));
+ 	glViewport(0, 0, win_size.width, win_size.height);
+ 	glEnable(GL_BLEND);
+ 	glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+diff --git a/drivers/gles3/rasterizer_gles3.h b/drivers/gles3/rasterizer_gles3.h
+index a9f21e6c8761f72dcc2696aea97a26858902a6a7..93936148d540e736877f8409e2c2608aaef891a8 100644
+--- a/drivers/gles3/rasterizer_gles3.h
++++ b/drivers/gles3/rasterizer_gles3.h
+@@ -99,7 +99,7 @@ public:
+ 	RendererCanvasRender *get_canvas() { return canvas; }
+ 	RendererSceneRender *get_scene() { return scene; }
+ 
+-	void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter = true);
++	void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, DisplayServerEnums::WindowID p_screen, bool p_use_filter = true);
+ 
+ 	void initialize();
+ 	void begin_frame(double frame_step);
+diff --git a/drivers/gles3/storage/texture_storage.cpp b/drivers/gles3/storage/texture_storage.cpp
+index 3cda29daddf44d165f26fea0565a790d94d4277b..0f898678806eeea21bbf6a5c90ed877ae76f090a 100644
+--- a/drivers/gles3/storage/texture_storage.cpp
++++ b/drivers/gles3/storage/texture_storage.cpp
+@@ -3897,7 +3897,7 @@ bool TextureStorage::render_target_get_transparent(RID p_render_target) const {
+ 	return rt->is_transparent;
+ }
+ 
+-void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) {
++void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen, DisplayServerEnums::WindowID p_direct_to_screen_id) {
+ 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+ 	ERR_FAIL_NULL(rt);
+ 
+@@ -3908,6 +3908,7 @@ void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, boo
+ 	// those functions change how they operate depending on the value of DIRECT_TO_SCREEN
+ 	_clear_render_target(rt);
+ 	rt->direct_to_screen = p_direct_to_screen;
++	rt->direct_to_screen_id = p_direct_to_screen_id;
+ 	if (rt->direct_to_screen) {
+ 		rt->overridden.color = RID();
+ 		rt->overridden.depth = RID();
+diff --git a/drivers/gles3/storage/texture_storage.h b/drivers/gles3/storage/texture_storage.h
+index 64cc41d249c5321e68b940179fd6f4f20aca0f8e..4b5ef4677bb988b3f7b6a387d4ca22eb5f52ceea 100644
+--- a/drivers/gles3/storage/texture_storage.h
++++ b/drivers/gles3/storage/texture_storage.h
+@@ -428,6 +428,7 @@ struct RenderTarget {
+ 
+ 	bool is_transparent = false;
+ 	bool direct_to_screen = false;
++	DisplayServerEnums::WindowID direct_to_screen_id = DisplayServerEnums::INVALID_WINDOW_ID;
+ 
+ 	bool used_in_frame = false;
+ 	RSE::ViewportMSAA msaa = RSE::VIEWPORT_MSAA_DISABLED;
+@@ -860,7 +861,7 @@ public:
+ 	virtual Size2i render_target_get_size(RID p_render_target) const override;
+ 	virtual void render_target_set_transparent(RID p_render_target, bool p_is_transparent) override;
+ 	virtual bool render_target_get_transparent(RID p_render_target) const override;
+-	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) override;
++	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen, DisplayServerEnums::WindowID p_direct_to_screen_id) override;
+ 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const override;
+ 	virtual bool render_target_was_used(RID p_render_target) const override;
+ 	void render_target_clear_used(RID p_render_target);
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+index 6ec0acd1cec2063194d040f17a8d1a22379a4d89..958e7587c04784812957d3885834f78588820fa2 100644
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -608,6 +608,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
+ 	_register_requested_device_extension(VK_NV_RAY_TRACING_VALIDATION_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME, false);
++	_register_requested_device_extension(VK_KHR_SPIRV_1_4_EXTENSION_NAME, false);
++
+ 	_register_requested_device_extension(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME, true);
+ #ifdef EXTERNAL_TARGET_ENABLED
+ #if defined(WIN32) || defined(_WIN32) || defined(__WIN32) && !defined(__CYGWIN__)
+diff --git a/main/main.cpp b/main/main.cpp
+index 99e3fc2f281e1bf475c5e473755e020a76a6cf87..32f330ee7d432a703173d2cecbef1170d60d0d16 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -5504,6 +5504,14 @@ void Main::cleanup(bool p_force) {
+ 
+ 	Thread::release_main_thread();
+ 
++#ifdef TOOLS_ENABLED
++	EditorPlugins::reset();
++#endif
++	MovieWriter::reset();
++	AudioDriverManager::reset();
++	DisplayServer::reset();
++	SceneTree::reset_idle_callbacks();
++
+ 	engine = nullptr;
+ 	globals = nullptr;
+ 	input = nullptr;
+diff --git a/modules/text_server_adv/SCsub b/modules/text_server_adv/SCsub
+index 352cc18b1a7153d162d270f6bd8ba9aac7f6b6d8..7a6ffd06619ba27c3bb829829fa1ce965ed2eeb1 100644
+--- a/modules/text_server_adv/SCsub
++++ b/modules/text_server_adv/SCsub
+@@ -101,7 +101,6 @@ if env["builtin_harfbuzz"]:
+         "src/hb-subset-cff-common.cc",
+         "src/hb-subset-cff1.cc",
+         "src/hb-subset-cff2.cc",
+-        "src/hb-subset-cff2-to-cff1.cc",
+         "src/hb-subset-input.cc",
+         "src/hb-subset-instancer-iup.cc",
+         "src/hb-subset-instancer-solver.cc",
+@@ -115,7 +114,6 @@ if env["builtin_harfbuzz"]:
+         "src/hb-subset-table-layout.cc",
+         "src/hb-subset-table-other.cc",
+         "src/hb-subset-table-var.cc",
+-        "src/hb-raster.cc",
+         "src/hb-raster-draw.cc",
+         "src/hb-raster-image.cc",
+         "src/hb-raster-paint.cc",
+diff --git a/platform/android/api/api.cpp b/platform/android/api/api.cpp
+index 9e2d6e51c63491d45b37190e3d3f12b23063b8b3..09b88e06a24e23d782d1de95370efc4548e33fd4 100644
+--- a/platform/android/api/api.cpp
++++ b/platform/android/api/api.cpp
+@@ -42,7 +42,49 @@
+ static JavaClassWrapper *java_class_wrapper = nullptr;
+ #endif
+ 
++#if !defined(ANDROID_ENABLED)
++// Dummy RenderingNativeSurfaceAndroid implementation
++
++void RenderingNativeSurfaceAndroid::_bind_methods() {
++	ClassDB::bind_static_method("RenderingNativeSurfaceAndroid", D_METHOD("create", "window", "width", "height"), &RenderingNativeSurfaceAndroid::create_api);
++	ClassDB::bind_method(D_METHOD("get_window"), &RenderingNativeSurfaceAndroid::get_window_api);
++	ClassDB::bind_method(D_METHOD("get_width"), &RenderingNativeSurfaceAndroid::get_width);
++	ClassDB::bind_method(D_METHOD("get_height"), &RenderingNativeSurfaceAndroid::get_height);
++}
++
++Ref<RenderingNativeSurfaceAndroid> RenderingNativeSurfaceAndroid::create_api(uint64_t p_window, uint32_t p_width, uint32_t p_height) {
++	return RenderingNativeSurfaceAndroid::create((ANativeWindow *)p_window, p_width, p_height);
++}
++
++Ref<RenderingNativeSurfaceAndroid> RenderingNativeSurfaceAndroid::create(ANativeWindow *p_window, uint32_t p_width, uint32_t p_height) {
++	Ref<RenderingNativeSurfaceAndroid> result;
++	return result;
++}
++
++RenderingContextDriver *RenderingNativeSurfaceAndroid::create_rendering_context(const String &p_rendering_driver) {
++	return nullptr;
++}
++
++GLManager *RenderingNativeSurfaceAndroid::create_gl_manager(const String &p_rendering_driver) {
++	return nullptr;
++}
++
++void *RenderingNativeSurfaceAndroid::get_native_id() const {
++	return nullptr;
++}
++
++RenderingNativeSurfaceAndroid::RenderingNativeSurfaceAndroid() {
++	// Does nothing.
++}
++
++RenderingNativeSurfaceAndroid::~RenderingNativeSurfaceAndroid() {
++	// Does nothing.
++}
++
++#endif
++
+ void register_core_android_api() {
++	GDREGISTER_ABSTRACT_CLASS(RenderingNativeSurfaceAndroid);
+ }
+ 
+ void unregister_core_android_api() {
+diff --git a/platform/ios/api/api.cpp b/platform/ios/api/api.cpp
+index d181906e95fe1a3e17bd7345eaf8ff2e8e8cb5e6..b929d086ba5c8974f0bd7905533e9720fc8eca6f 100644
+--- a/platform/ios/api/api.cpp
++++ b/platform/ios/api/api.cpp
+@@ -30,12 +30,6 @@
+ 
+ #include "api.h"
+ 
+-void register_core_ios_api() {
+-}
+-
+-void unregister_core_ios_api() {
+-}
+-
+ #if defined(IOS_ENABLED)
+ 
+ #include "drivers/apple/rendering_native_surface_apple.h"
+diff --git a/platform/linuxbsd/libgodot_linuxbsd.cpp b/platform/linuxbsd/libgodot_linuxbsd.cpp
+index 86cec7f1046b1c62d73ca6f0968139c2d483a985..dd31b972075fa847367e7565f9f2d049c1f28bf4 100644
+--- a/platform/linuxbsd/libgodot_linuxbsd.cpp
++++ b/platform/linuxbsd/libgodot_linuxbsd.cpp
+@@ -40,7 +40,7 @@ static GodotInstance *instance = nullptr;
+ GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func, LogCallbackFunction p_log_func, LogCallbackData p_log_data) {
+ 	ERR_FAIL_COND_V_MSG(instance != nullptr, nullptr, "Only one Godot Instance may be created.");
+ 
+-	os = new OS_LinuxBSD();
++	OS_LinuxBSD *os = new OS_LinuxBSD();
+ 	if (p_log_func != nullptr && p_log_data != nullptr) {
+ 		LibGodotLogger *logger = memnew(LibGodotLogger);
+ 		logger->set_callback_function(p_log_func, p_log_data);
+@@ -49,7 +49,7 @@ GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[],
+ 
+ 	Error err = Main::setup(p_argv[0], p_argc - 1, &p_argv[1], false);
+ 	if (err != OK) {
+-		delete OS_LinuxBSD::get_singleton();
++		delete os;
+ 		return nullptr;
+ 	}
+ 
+@@ -58,7 +58,7 @@ GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[],
+ 		memdelete(instance);
+ 		instance = nullptr;
+ 		Main::cleanup(true);
+-		delete OS_LinuxBSD::get_singleton();
++		delete os;
+ 		return nullptr;
+ 	}
+ 
+diff --git a/platform/macos/libgodot_macos.mm b/platform/macos/libgodot_macos.mm
+index d28abb25660eeaae400548ed010bd10e2e9da7d5..3fe916eae007ff24977b319f28a68ade56ff1eaf 100644
+--- a/platform/macos/libgodot_macos.mm
++++ b/platform/macos/libgodot_macos.mm
+@@ -34,9 +34,6 @@
+ #include "core/extension/libgodot.h"
+ #include "core/io/libgodot_logger.h"
+ #include "main/main.h"
+-#include "scene/main/scene_tree.h"
+-#include "servers/display/display_server.h"
+-#include "servers/movie_writer/movie_writer.h"
+ 
+ static GodotInstance *instance = nullptr;
+ 
+@@ -44,11 +41,11 @@ GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[],
+ 	ERR_FAIL_COND_V_MSG(instance != nullptr, nullptr, "Only one Godot Instance may be created.");
+ 
+ 	uint32_t remaining_args = p_argc - 1;
+-	os = new OS_MacOS_NSApp(p_argv[0], remaining_args, remaining_args > 0 ? &p_argv[1] : nullptr);
++	new OS_MacOS_NSApp(p_argv[0], remaining_args, remaining_args > 0 ? &p_argv[1] : nullptr);
+ 	if (p_log_func != nullptr && p_log_data != nullptr) {
+ 		LibGodotLogger *logger = memnew(LibGodotLogger);
+ 		logger->set_callback_function(p_log_func, p_log_data);
+-		os->add_logger(logger);
++		OS_MacOS_NSApp::get_singleton()->add_logger(logger);
+ 	}
+ 
+ 	@autoreleasepool {
+diff --git a/platform/visionos/api/api.cpp b/platform/visionos/api/api.cpp
+index aec5aab1ee6a26e8756097a641e2815f66cd6fc7..a50eadff4f883cfad604dcb4a4d67a1d0bd2e713 100644
+--- a/platform/visionos/api/api.cpp
++++ b/platform/visionos/api/api.cpp
+@@ -30,12 +30,6 @@
+ 
+ #include "api.h"
+ 
+-void register_core_visionos_api() {
+-}
+-
+-void unregister_core_visionos_api() {
+-}
+-
+ #if defined(VISIONOS_ENABLED)
+ 
+ void register_visionos_api() {
+diff --git a/platform/visionos/api/api.h b/platform/visionos/api/api.h
+index e8160bb12e1a2f8e005928b7ea2b4b854356eea9..0c216f67587a23ca4dea9409a84c622f7efdc3fe 100644
+--- a/platform/visionos/api/api.h
++++ b/platform/visionos/api/api.h
+@@ -35,8 +35,6 @@ extern void godot_apple_embedded_plugins_initialize();
+ extern void godot_apple_embedded_plugins_deinitialize();
+ #endif
+ 
+-void register_core_visionos_api();
+-void unregister_core_visionos_api();
+ void register_visionos_api();
+ void unregister_visionos_api();
+ 
+diff --git a/platform/windows/libgodot_windows.cpp b/platform/windows/libgodot_windows.cpp
+index 8ebe12266bde7e859b6539f6b7dab52601be5264..1656db3d14eecc62ef1b562d421ad2830794bce4 100644
+--- a/platform/windows/libgodot_windows.cpp
++++ b/platform/windows/libgodot_windows.cpp
+@@ -34,16 +34,13 @@
+ #include "core/extension/libgodot.h"
+ #include "core/io/libgodot_logger.h"
+ #include "main/main.h"
+-#include "scene/main/scene_tree.h"
+-#include "servers/display/display_server.h"
+-#include "servers/movie_writer/movie_writer.h"
+ 
+ static GodotInstance *instance = nullptr;
+ 
+ GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func, LogCallbackFunction p_log_func, LogCallbackData p_log_data) {
+ 	ERR_FAIL_COND_V_MSG(instance != nullptr, nullptr, "Only one Godot Instance may be created at a time.");
+ 
+-	os = new OS_Windows(GetModuleHandle(nullptr));
++	OS_Windows *os = new OS_Windows(GetModuleHandle(nullptr));
+ 	if (p_log_func != nullptr && p_log_data != nullptr) {
+ 		LibGodotLogger *logger = memnew(LibGodotLogger);
+ 		logger->set_callback_function(p_log_func, p_log_data);
+@@ -52,7 +49,7 @@ GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[],
+ 
+ 	Error err = Main::setup(p_argv[0], p_argc - 1, &p_argv[1], false);
+ 	if (err != OK) {
+-		delete OS_Windows::get_singleton();
++		delete os;
+ 		return nullptr;
+ 	}
+ 
+@@ -61,7 +58,7 @@ GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[],
+ 		memdelete(instance);
+ 		instance = nullptr;
+ 		Main::cleanup(true);
+-		delete OS_Windows::get_singleton();
++		delete os;
+ 		return nullptr;
+ 	}
+ 
+diff --git a/servers/rendering/gl_manager.h b/servers/rendering/gl_manager.h
+index a551c6f843738860dfe0ceb5b2a916f255e4df8d..e33b367b7a140b782a6c3a7725ec51b604bd98bb 100644
+--- a/servers/rendering/gl_manager.h
++++ b/servers/rendering/gl_manager.h
+@@ -37,11 +37,12 @@
+ 
+ #include "core/error/error_macros.h"
+ #include "servers/display/display_server.h"
++#include "servers/rendering/rendering_native_surface.h"
+ 
+ class GLManager {
+ public:
+ 	virtual Error open_display(void *p_display) = 0;
+-	virtual Error window_create(DisplayServerEnums::WindowID p_window_id, void *p_native_id, int p_width, int p_height) = 0;
++	virtual Error window_create(DisplayServerEnums::WindowID p_window_id, Ref<RenderingNativeSurface> p_native_surface, int p_width, int p_height) = 0;
+ 	virtual void window_resize(DisplayServerEnums::WindowID p_window_id, int p_width, int p_height) = 0;
+ 	virtual void window_destroy(DisplayServerEnums::WindowID p_window_id) = 0;
+ 	virtual Size2i window_get_size(DisplayServerEnums::WindowID p_window_id) const = 0;

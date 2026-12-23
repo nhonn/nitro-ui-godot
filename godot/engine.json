@@ -1,0 +1,53 @@
+{
+  "name": "godot",
+  "version": "4.8-stable",
+  "channel": "stable",
+  "upstream": {
+    "url": "https://github.com/godotengine/godot.git",
+    "tag": "4.8-stable",
+    "commit": "6b1d9928daae3867beddb1110a99468b4b09cf34"
+  },
+  "patches": {
+    "dir": "patches/4.8-stable",
+    "count": 31,
+    "tree": "bea6ccc6a0ae09e4e5b1d57693f03940e0b9591f",
+    "source": {
+      "url": "https://github.com/migeran/godot.git",
+      "branch": "migeran_libgodot_master",
+      "commit": "a3e54bf159f20e053f32d56e46846740fef57cc5",
+      "license": "MIT"
+    },
+    "mergedUpstreamFor4.9": ["#123552", "#124011", "#124001"]
+  },
+  "toolchain": {
+    "python": "3.12",
+    "scons": "4.11.1",
+    "androidNdk": "29.0.14206865",
+    "androidBuildTools": "36.1.0",
+    "androidPlatform": "android-36",
+    "java": "17"
+  },
+  "flags": {
+    "ios": {
+      "common": [
+        "arch=arm64",
+        "library_type=static_library",
+        "opengl3=yes",
+        "debug_symbols=no",
+        "accesskit=no"
+      ],
+      "simulator": ["simulator=yes", "vulkan=no", "metal=no"],
+      "device": ["simulator=no", "vulkan=no", "metal=yes"]
+    },
+    "android": {
+      "common": [
+        "library_type=shared_library",
+        "vulkan=yes",
+        "opengl3=yes",
+        "debug_symbols=no",
+        "accesskit=no",
+        "swappy=no"
+      ]
+    }
+  }
+}

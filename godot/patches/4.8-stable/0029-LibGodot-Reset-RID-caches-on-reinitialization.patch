@@ -1,0 +1,981 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Tue, 6 Oct 2026 15:53:33 +0200
+Subject: [PATCH 29/32] LibGodot: Reset RID caches on reinitialization
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ modules/csg/csg_shape.cpp                     | 18 ++++++++++-----
+ modules/csg/csg_shape.h                       |  4 ++--
+ modules/csg/register_types.cpp                |  3 +++
+ modules/gridmap/grid_map.cpp                  | 19 +++++++++++-----
+ modules/gridmap/grid_map.h                    |  6 ++---
+ modules/gridmap/register_types.cpp            |  3 +++
+ modules/tilemap/register_types.cpp            | 13 ++++++++++-
+ modules/tilemap/tile_map.cpp                  | 22 +++++++++++--------
+ modules/tilemap/tile_map.h                    |  6 ++---
+ modules/tilemap/tile_map_layer.cpp            | 19 +++++++++++-----
+ modules/tilemap/tile_map_layer.h              |  8 +++----
+ scene/2d/mesh_instance_2d.cpp                 | 20 +++++++++++------
+ scene/2d/mesh_instance_2d.h                   |  6 ++---
+ scene/2d/multimesh_instance_2d.cpp            | 20 +++++++++++------
+ scene/2d/multimesh_instance_2d.h              |  6 ++---
+ .../2d/navigation/navigation_obstacle_2d.cpp  | 20 +++++++++++------
+ scene/2d/navigation/navigation_obstacle_2d.h  |  4 ++--
+ scene/2d/physics/static_body_2d.cpp           | 20 +++++++++++------
+ scene/2d/physics/static_body_2d.h             |  6 ++---
+ scene/2d/polygon_2d.cpp                       | 19 +++++++++++-----
+ scene/2d/polygon_2d.h                         |  6 ++---
+ scene/3d/mesh_instance_3d.cpp                 | 19 +++++++++++-----
+ scene/3d/mesh_instance_3d.h                   |  6 ++---
+ scene/3d/multimesh_instance_3d.cpp            | 19 +++++++++++-----
+ scene/3d/multimesh_instance_3d.h              |  8 +++----
+ .../3d/navigation/navigation_obstacle_3d.cpp  | 20 +++++++++++------
+ scene/3d/navigation/navigation_obstacle_3d.h  |  4 ++--
+ scene/3d/physics/static_body_3d.cpp           | 19 +++++++++++-----
+ scene/3d/physics/static_body_3d.h             |  5 +++--
+ scene/register_scene_types.cpp                | 19 ++++++++++++++++
+ scene/resources/3d/fog_material.cpp           |  1 +
+ scene/resources/blit_material.cpp             |  1 +
+ scene/resources/canvas_item_material.cpp      |  5 +++++
+ scene/resources/material.cpp                  |  5 +++++
+ scene/resources/particle_process_material.cpp |  5 +++++
+ 35 files changed, 254 insertions(+), 130 deletions(-)
+
+diff --git a/modules/csg/csg_shape.cpp b/modules/csg/csg_shape.cpp
+index 7bd849fd7d5325f3549f31f7699466db900fefc8..84e93de9af2e51153bd6c944e147eccb6d9b6fe0 100644
+--- a/modules/csg/csg_shape.cpp
++++ b/modules/csg/csg_shape.cpp
+@@ -57,16 +57,22 @@
+ #include <cfloat> // FLT_EPSILON
+ 
+ #ifndef NAVIGATION_3D_DISABLED
+-Callable CSGShape3D::_navmesh_source_geometry_parsing_callback;
+-RID CSGShape3D::_navmesh_source_geometry_parser;
++RID CSGShape3D::navmesh_source_geometry_parser;
+ 
+ void CSGShape3D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&CSGShape3D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
++	NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&CSGShape3D::navmesh_parse_source_geometry));
++}
++
++void CSGShape3D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer3D::get_singleton()) {
++		NavigationServer3D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void CSGShape3D::navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node) {
+diff --git a/modules/csg/csg_shape.h b/modules/csg/csg_shape.h
+index 85c05008c6127d94354de5d8345332030d0d73ac..509c48e0cda66f2827881a830ad57e75ba6273e1 100644
+--- a/modules/csg/csg_shape.h
++++ b/modules/csg/csg_shape.h
+@@ -182,11 +182,11 @@ public:
+ 
+ #ifndef NAVIGATION_3D_DISABLED
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_3D_DISABLED
+ 
+diff --git a/modules/csg/register_types.cpp b/modules/csg/register_types.cpp
+index 57347ef946c5ecb315855de9b6232327330bd3c6..8aefbe707be678006079c2c92e3307020dd80ef4 100644
+--- a/modules/csg/register_types.cpp
++++ b/modules/csg/register_types.cpp
+@@ -64,4 +64,7 @@ void uninitialize_csg_module(ModuleInitializationLevel p_level) {
+ 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+ 		return;
+ 	}
++#ifndef NAVIGATION_3D_DISABLED
++	CSGShape3D::navmesh_parse_finish();
++#endif // NAVIGATION_3D_DISABLED
+ }
+diff --git a/modules/gridmap/grid_map.cpp b/modules/gridmap/grid_map.cpp
+index 2ba113b011b9b1f9a35607ba2882501378748b1d..01bd52d60f32bbdee1768231ead4bf9095e7b8c7 100644
+--- a/modules/gridmap/grid_map.cpp
++++ b/modules/gridmap/grid_map.cpp
+@@ -58,8 +58,6 @@
+ #include "scene/resources/3d/navigation_mesh_source_geometry_data_3d.h"
+ #include "servers/navigation_3d/navigation_server_3d.h"
+ 
+-Callable GridMap::_navmesh_source_geometry_parsing_callback;
+-RID GridMap::_navmesh_source_geometry_parser;
+ #endif // NAVIGATION_3D_DISABLED
+ 
+ bool GridMap::_set(const StringName &p_name, const Variant &p_value) {
+@@ -1921,13 +1919,22 @@ GridMap::GridMap() {
+ }
+ 
+ #ifndef NAVIGATION_3D_DISABLED
++RID GridMap::navmesh_source_geometry_parser;
++
+ void GridMap::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&GridMap::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
++	NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&GridMap::navmesh_parse_source_geometry));
++}
++
++void GridMap::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer3D::get_singleton()) {
++		NavigationServer3D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void GridMap::navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node) {
+diff --git a/modules/gridmap/grid_map.h b/modules/gridmap/grid_map.h
+index 4ad3cfc6b9c2cd077f2a4b7193dde931d956b404..4fde1640a33577b19eeca5309d2253437da50632 100644
+--- a/modules/gridmap/grid_map.h
++++ b/modules/gridmap/grid_map.h
+@@ -370,13 +370,11 @@ public:
+ 
+ #ifndef NAVIGATION_3D_DISABLED
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
+-#endif // NAVIGATION_3D_DISABLED
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+-#ifndef NAVIGATION_3D_DISABLED
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_3D_DISABLED
+ 
+diff --git a/modules/gridmap/register_types.cpp b/modules/gridmap/register_types.cpp
+index a68fcacecc8fcad918560f6e9c48b8254ee3d12d..473eb23257767c3f3ef105a8f0e11477481b4f8c 100644
+--- a/modules/gridmap/register_types.cpp
++++ b/modules/gridmap/register_types.cpp
+@@ -59,6 +59,9 @@ void uninitialize_gridmap_module(ModuleInitializationLevel p_level) {
+ 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+ 		return;
+ 	}
++#ifndef NAVIGATION_3D_DISABLED
++	GridMap::navmesh_parse_finish();
++#endif // NAVIGATION_3D_DISABLED
+ }
+ 
+ #endif // _3D_DISABLED
+diff --git a/modules/tilemap/register_types.cpp b/modules/tilemap/register_types.cpp
+index bfc5300ee208a2673c489f1dbc028f21a82dd751..7ca895c00b300a2e92faa55f435a3a2830a5b203 100644
+--- a/modules/tilemap/register_types.cpp
++++ b/modules/tilemap/register_types.cpp
+@@ -70,4 +70,15 @@ void initialize_tilemap_module(ModuleInitializationLevel p_level) {
+ #endif
+ }
+ 
+-void uninitialize_tilemap_module(ModuleInitializationLevel p_level) {}
++void uninitialize_tilemap_module(ModuleInitializationLevel p_level) {
++	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
++		return;
++	}
++
++#ifndef NAVIGATION_2D_DISABLED
++	TileMapLayer::navmesh_parse_finish();
++#ifndef DISABLE_DEPRECATED
++	TileMap::navmesh_parse_finish();
++#endif // DISABLE_DEPRECATED
++#endif // NAVIGATION_2D_DISABLED
++}
+diff --git a/modules/tilemap/tile_map.cpp b/modules/tilemap/tile_map.cpp
+index 12ddfe40b9770784ec7bb02f840e76d0522abade..02f996f7db6fbc1e78abaa4a2976bac93707e34f 100644
+--- a/modules/tilemap/tile_map.cpp
++++ b/modules/tilemap/tile_map.cpp
+@@ -55,11 +55,6 @@
+ 	ERR_FAIL_INDEX_V(layer, (int)layers.size(), err_value); \
+ 	return layers[layer]->function(__VA_ARGS__);
+ 
+-#ifndef NAVIGATION_2D_DISABLED
+-Callable TileMap::_navmesh_source_geometry_parsing_callback;
+-RID TileMap::_navmesh_source_geometry_parser;
+-#endif // NAVIGATION_2D_DISABLED
+-
+ void TileMap::_tile_set_changed() {
+ 	update_configuration_warnings();
+ }
+@@ -1038,13 +1033,22 @@ TileMap::TileMap() {
+ }
+ 
+ #ifndef NAVIGATION_2D_DISABLED
++RID TileMap::navmesh_source_geometry_parser;
++
+ void TileMap::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&TileMap::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
++	NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&TileMap::navmesh_parse_source_geometry));
++}
++
++void TileMap::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer2D::get_singleton()) {
++		NavigationServer2D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void TileMap::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node) {
+diff --git a/modules/tilemap/tile_map.h b/modules/tilemap/tile_map.h
+index 1da9d19d1665f958add0287e86ee9b4995cc9f57..b9e95a2fe0d1b4692b5fb72397821981c8f795f1 100644
+--- a/modules/tilemap/tile_map.h
++++ b/modules/tilemap/tile_map.h
+@@ -251,13 +251,11 @@ public:
+ 
+ #ifndef NAVIGATION_2D_DISABLED
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
+-#endif // NAVIGATION_2D_DISABLED
++	static RID navmesh_source_geometry_parser;
+ 
+-#ifndef NAVIGATION_2D_DISABLED
+ public:
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_2D_DISABLED
+ 
+diff --git a/modules/tilemap/tile_map_layer.cpp b/modules/tilemap/tile_map_layer.cpp
+index ca3a17be222f40edfd381dd827b588b91e1546ea..0ca59b36c6e856da08bba2fdc013ef921d6fef25 100644
+--- a/modules/tilemap/tile_map_layer.cpp
++++ b/modules/tilemap/tile_map_layer.cpp
+@@ -52,8 +52,6 @@
+ #ifndef NAVIGATION_2D_DISABLED
+ #include "scene/resources/2d/navigation_mesh_source_geometry_data_2d.h"
+ #include "servers/navigation_2d/navigation_server_2d.h"
+-Callable TileMapLayer::_navmesh_source_geometry_parsing_callback;
+-RID TileMapLayer::_navmesh_source_geometry_parser;
+ #endif // NAVIGATION_2D_DISABLED
+ 
+ Vector2i TileMapLayer::_coords_to_quadrant_coords(const Vector2i &p_coords, const int p_quadrant_size) const {
+@@ -3493,13 +3491,22 @@ TileMapLayer::DebugVisibilityMode TileMapLayer::get_navigation_visibility_mode()
+ 	return navigation_visibility_mode;
+ }
+ 
++RID TileMapLayer::navmesh_source_geometry_parser;
++
+ void TileMapLayer::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&TileMapLayer::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
++	NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&TileMapLayer::navmesh_parse_source_geometry));
++}
++
++void TileMapLayer::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer2D::get_singleton()) {
++		NavigationServer2D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void TileMapLayer::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node) {
+diff --git a/modules/tilemap/tile_map_layer.h b/modules/tilemap/tile_map_layer.h
+index b5ef0a06637fb38b99ed8147a9f75ce19e0e1f09..35158e4c8377617a88c974bc9e8fc7f8e2b8f866 100644
+--- a/modules/tilemap/tile_map_layer.h
++++ b/modules/tilemap/tile_map_layer.h
+@@ -642,15 +642,13 @@ public:
+ 	void set_navigation_visibility_mode(DebugVisibilityMode p_show_navigation);
+ 	DebugVisibilityMode get_navigation_visibility_mode() const;
+ 
+-private:
+ #ifndef NAVIGATION_2D_DISABLED
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
+-#endif // NAVIGATION_2D_DISABLED
++private:
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+-#ifndef NAVIGATION_2D_DISABLED
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_2D_DISABLED
+ 
+diff --git a/scene/2d/mesh_instance_2d.cpp b/scene/2d/mesh_instance_2d.cpp
+index dfa7e777e1693849516eb0bb4ef47345e6648165..504bcdd8a6ed5d0e13e05fb31e831618ffff2688 100644
+--- a/scene/2d/mesh_instance_2d.cpp
++++ b/scene/2d/mesh_instance_2d.cpp
+@@ -41,9 +41,6 @@
+ #include <thirdparty/clipper2/include/clipper2/clipper.h>
+ #endif // NAVIGATION_2D_DISABLED
+ 
+-Callable MeshInstance2D::_navmesh_source_geometry_parsing_callback;
+-RID MeshInstance2D::_navmesh_source_geometry_parser;
+-
+ void MeshInstance2D::_notification(int p_what) {
+ 	switch (p_what) {
+ 		case NOTIFICATION_DRAW: {
+@@ -125,13 +122,22 @@ bool MeshInstance2D::_edit_use_rect() const {
+ #endif // DEBUG_ENABLED
+ 
+ #ifndef NAVIGATION_2D_DISABLED
++RID MeshInstance2D::navmesh_source_geometry_parser;
++
+ void MeshInstance2D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&MeshInstance2D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
++	NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&MeshInstance2D::navmesh_parse_source_geometry));
++}
++
++void MeshInstance2D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer2D::get_singleton()) {
++		NavigationServer2D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void MeshInstance2D::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/2d/mesh_instance_2d.h b/scene/2d/mesh_instance_2d.h
+index 733f8c3b79ffa7f4015062646529a1a58fcc2e10..54bd208f884dad6428a873d45650d90703f8d454 100644
+--- a/scene/2d/mesh_instance_2d.h
++++ b/scene/2d/mesh_instance_2d.h
+@@ -59,13 +59,13 @@ public:
+ 	void set_texture(const Ref<Texture2D> &p_texture);
+ 	Ref<Texture2D> get_texture() const;
+ 
++#ifndef NAVIGATION_2D_DISABLED
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+-#ifndef NAVIGATION_2D_DISABLED
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_2D_DISABLED
+ 
+diff --git a/scene/2d/multimesh_instance_2d.cpp b/scene/2d/multimesh_instance_2d.cpp
+index ea34cc87d37c39ec4d6c1332a8d3d962d8a7c142..b4994bc41dfeb0aa60e568e8335f738a9576a96c 100644
+--- a/scene/2d/multimesh_instance_2d.cpp
++++ b/scene/2d/multimesh_instance_2d.cpp
+@@ -41,9 +41,6 @@
+ #include <thirdparty/clipper2/include/clipper2/clipper.h>
+ #endif // NAVIGATION_2D_DISABLED
+ 
+-Callable MultiMeshInstance2D::_navmesh_source_geometry_parsing_callback;
+-RID MultiMeshInstance2D::_navmesh_source_geometry_parser;
+-
+ void MultiMeshInstance2D::_refresh_interpolated() {
+ 	if (is_inside_tree() && multimesh.is_valid()) {
+ 		bool interpolated = is_physics_interpolated_and_enabled();
+@@ -127,13 +124,22 @@ Rect2 MultiMeshInstance2D::_edit_get_rect() const {
+ #endif // DEBUG_ENABLED
+ 
+ #ifndef NAVIGATION_2D_DISABLED
++RID MultiMeshInstance2D::navmesh_source_geometry_parser;
++
+ void MultiMeshInstance2D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&MultiMeshInstance2D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
++	NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&MultiMeshInstance2D::navmesh_parse_source_geometry));
++}
++
++void MultiMeshInstance2D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer2D::get_singleton()) {
++		NavigationServer2D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void MultiMeshInstance2D::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/2d/multimesh_instance_2d.h b/scene/2d/multimesh_instance_2d.h
+index 1924982a3a07ec02bbd1df3450b92dd6eaed573a..f7da82a8249041c2924bce5bf153726504693687 100644
+--- a/scene/2d/multimesh_instance_2d.h
++++ b/scene/2d/multimesh_instance_2d.h
+@@ -61,13 +61,13 @@ public:
+ 	void set_texture(const Ref<Texture2D> &p_texture);
+ 	Ref<Texture2D> get_texture() const;
+ 
++#ifndef NAVIGATION_2D_DISABLED
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+-#ifndef NAVIGATION_2D_DISABLED
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_2D_DISABLED
+ 
+diff --git a/scene/2d/navigation/navigation_obstacle_2d.cpp b/scene/2d/navigation/navigation_obstacle_2d.cpp
+index f20e5e7e5a32b93b59819175f0b11a6ecf942f98..a616ac1af75983be430ae1b9e5b43eaf8fef7561 100644
+--- a/scene/2d/navigation/navigation_obstacle_2d.cpp
++++ b/scene/2d/navigation/navigation_obstacle_2d.cpp
+@@ -41,9 +41,6 @@
+ #include "servers/navigation_2d/navigation_server_2d.h"
+ #include "servers/rendering/rendering_server.h"
+ 
+-Callable NavigationObstacle2D::_navmesh_source_geometry_parsing_callback;
+-RID NavigationObstacle2D::_navmesh_source_geometry_parser;
+-
+ void NavigationObstacle2D::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("get_rid"), &NavigationObstacle2D::get_rid);
+ 
+@@ -349,13 +346,22 @@ PackedStringArray NavigationObstacle2D::get_configuration_warnings() const {
+ 	return warnings;
+ }
+ 
++RID NavigationObstacle2D::navmesh_source_geometry_parser;
++
+ void NavigationObstacle2D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&NavigationObstacle2D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
++	NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&NavigationObstacle2D::navmesh_parse_source_geometry));
++}
++
++void NavigationObstacle2D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer2D::get_singleton()) {
++		NavigationServer2D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void NavigationObstacle2D::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/2d/navigation/navigation_obstacle_2d.h b/scene/2d/navigation/navigation_obstacle_2d.h
+index abab3f1756589c8a4388865e2c1b293ac7356ecc..3ed839ab3992c72c2fbb47efe2425c3441f86ed8 100644
+--- a/scene/2d/navigation/navigation_obstacle_2d.h
++++ b/scene/2d/navigation/navigation_obstacle_2d.h
+@@ -118,11 +118,11 @@ public:
+ 	PackedStringArray get_configuration_warnings() const override;
+ 
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node);
+ 
+ private:
+diff --git a/scene/2d/physics/static_body_2d.cpp b/scene/2d/physics/static_body_2d.cpp
+index b8de31f1115ea5359a79179bf84008b1edeb82ed..49e705cb8af3a4598e00616dc37ef4e8791f4be4 100644
+--- a/scene/2d/physics/static_body_2d.cpp
++++ b/scene/2d/physics/static_body_2d.cpp
+@@ -46,9 +46,6 @@
+ #include "servers/navigation_2d/navigation_server_2d.h"
+ #endif // NAVIGATION_2D_DISABLED
+ 
+-Callable StaticBody2D::_navmesh_source_geometry_parsing_callback;
+-RID StaticBody2D::_navmesh_source_geometry_parser;
+-
+ void StaticBody2D::set_constant_linear_velocity(const Vector2 &p_vel) {
+ 	constant_linear_velocity = p_vel;
+ 
+@@ -97,13 +94,22 @@ void StaticBody2D::_reload_physics_characteristics() {
+ }
+ 
+ #ifndef NAVIGATION_2D_DISABLED
++RID StaticBody2D::navmesh_source_geometry_parser;
++
+ void StaticBody2D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&StaticBody2D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
++	NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&StaticBody2D::navmesh_parse_source_geometry));
++}
++
++void StaticBody2D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer2D::get_singleton()) {
++		NavigationServer2D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void StaticBody2D::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/2d/physics/static_body_2d.h b/scene/2d/physics/static_body_2d.h
+index 52752ff26867d3a4950fd1040f625ecdd73f665f..a9f90c2550d1845daf9160b1c7f7231dc8e81f90 100644
+--- a/scene/2d/physics/static_body_2d.h
++++ b/scene/2d/physics/static_body_2d.h
+@@ -63,13 +63,13 @@ public:
+ 
+ 	StaticBody2D(PS2DE::BodyMode p_mode = PS2DE::BODY_MODE_STATIC);
+ 
++#ifndef NAVIGATION_2D_DISABLED
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
++	static RID navmesh_source_geometry_parser;
+ 
+-#ifndef NAVIGATION_2D_DISABLED
+ public:
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_2D_DISABLED
+ 
+diff --git a/scene/2d/polygon_2d.cpp b/scene/2d/polygon_2d.cpp
+index 22019ebfae05194784e5c7a921eeac08f1a8b4b5..3243efad82c3830751fa02d9f6dec97e04fd9c14 100644
+--- a/scene/2d/polygon_2d.cpp
++++ b/scene/2d/polygon_2d.cpp
+@@ -42,8 +42,6 @@
+ #include "scene/resources/2d/navigation_polygon.h"
+ #include "servers/navigation_2d/navigation_server_2d.h"
+ 
+-Callable Polygon2D::_navmesh_source_geometry_parsing_callback;
+-RID Polygon2D::_navmesh_source_geometry_parser;
+ #endif // NAVIGATION_2D_DISABLED
+ 
+ #ifdef DEBUG_ENABLED
+@@ -638,13 +636,22 @@ NodePath Polygon2D::get_skeleton() const {
+ }
+ 
+ #ifndef NAVIGATION_2D_DISABLED
++RID Polygon2D::navmesh_source_geometry_parser;
++
+ void Polygon2D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&Polygon2D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
++	NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&Polygon2D::navmesh_parse_source_geometry));
++}
++
++void Polygon2D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer2D::get_singleton()) {
++		NavigationServer2D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void Polygon2D::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/2d/polygon_2d.h b/scene/2d/polygon_2d.h
+index 86422ac252c582f1cf74468563f18a2767e1d2d0..1a5b66adc565aff2e15c9734a045ec67e3d726c7 100644
+--- a/scene/2d/polygon_2d.h
++++ b/scene/2d/polygon_2d.h
+@@ -155,13 +155,11 @@ public:
+ 
+ #ifndef NAVIGATION_2D_DISABLED
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
+-#endif // NAVIGATION_2D_DISABLED
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+-#ifndef NAVIGATION_2D_DISABLED
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData2D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_2D_DISABLED
+ 
+diff --git a/scene/3d/mesh_instance_3d.cpp b/scene/3d/mesh_instance_3d.cpp
+index 26ad1713fda40d6bf6395f71adff0988923e30ed..ce88404b5eeaced010becc14a24da8df732cfb50 100644
+--- a/scene/3d/mesh_instance_3d.cpp
++++ b/scene/3d/mesh_instance_3d.cpp
+@@ -52,8 +52,6 @@
+ #include <cfloat> // FLT_EPSILON
+ 
+ #ifndef NAVIGATION_3D_DISABLED
+-Callable MeshInstance3D::_navmesh_source_geometry_parsing_callback;
+-RID MeshInstance3D::_navmesh_source_geometry_parser;
+ #endif // NAVIGATION_3D_DISABLED
+ 
+ bool MeshInstance3D::_set(const StringName &p_name, const Variant &p_value) {
+@@ -873,13 +871,22 @@ Ref<TriangleMesh> MeshInstance3D::generate_triangle_mesh() const {
+ }
+ 
+ #ifndef NAVIGATION_3D_DISABLED
++RID MeshInstance3D::navmesh_source_geometry_parser;
++
+ void MeshInstance3D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&MeshInstance3D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
++	NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&MeshInstance3D::navmesh_parse_source_geometry));
++}
++
++void MeshInstance3D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer3D::get_singleton()) {
++		NavigationServer3D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void MeshInstance3D::navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/3d/mesh_instance_3d.h b/scene/3d/mesh_instance_3d.h
+index fdd9f80aacf4e1b7c08ab9a16de088d8663d0beb..ffa179e929c5ad1cfb54172b5dc3e96841b8c07e 100644
+--- a/scene/3d/mesh_instance_3d.h
++++ b/scene/3d/mesh_instance_3d.h
+@@ -122,13 +122,11 @@ public:
+ 
+ #ifndef NAVIGATION_3D_DISABLED
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
+-#endif // NAVIGATION_3D_DISABLED
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+-#ifndef NAVIGATION_3D_DISABLED
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_3D_DISABLED
+ 
+diff --git a/scene/3d/multimesh_instance_3d.cpp b/scene/3d/multimesh_instance_3d.cpp
+index c6e29d90e81f8391421b38fa76f5f8902dfbb0f4..d146fc8c3cd51dcd585c3e0e258ccc9e3bb16409 100644
+--- a/scene/3d/multimesh_instance_3d.cpp
++++ b/scene/3d/multimesh_instance_3d.cpp
+@@ -38,8 +38,6 @@
+ #include "scene/resources/navigation_mesh.h"
+ #include "servers/navigation_3d/navigation_server_3d.h"
+ 
+-Callable MultiMeshInstance3D::_navmesh_source_geometry_parsing_callback;
+-RID MultiMeshInstance3D::_navmesh_source_geometry_parser;
+ #endif // NAVIGATION_3D_DISABLED
+ 
+ void MultiMeshInstance3D::_refresh_interpolated() {
+@@ -109,13 +107,22 @@ AABB MultiMeshInstance3D::get_aabb() const {
+ }
+ 
+ #ifndef NAVIGATION_3D_DISABLED
++RID MultiMeshInstance3D::navmesh_source_geometry_parser;
++
+ void MultiMeshInstance3D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&MultiMeshInstance3D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
++	NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&MultiMeshInstance3D::navmesh_parse_source_geometry));
++}
++
++void MultiMeshInstance3D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer3D::get_singleton()) {
++		NavigationServer3D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void MultiMeshInstance3D::navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/3d/multimesh_instance_3d.h b/scene/3d/multimesh_instance_3d.h
+index 7dbc06eff3f5aaf95b392456600ce33059bced5e..b9965b9dfdb11f8b163fb641785e9642545062b3 100644
+--- a/scene/3d/multimesh_instance_3d.h
++++ b/scene/3d/multimesh_instance_3d.h
+@@ -58,15 +58,13 @@ public:
+ 
+ 	virtual AABB get_aabb() const override;
+ 
+-private:
+ #ifndef NAVIGATION_3D_DISABLED
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
+-#endif // NAVIGATION_3D_DISABLED
++private:
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+-#ifndef NAVIGATION_3D_DISABLED
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_3D_DISABLED
+ 
+diff --git a/scene/3d/navigation/navigation_obstacle_3d.cpp b/scene/3d/navigation/navigation_obstacle_3d.cpp
+index 7e988c63c88343b8577b67f8b1c3d51421ef584f..85f53663f0c399b2f0eca04cbfc8526191cf2eb4 100644
+--- a/scene/3d/navigation/navigation_obstacle_3d.cpp
++++ b/scene/3d/navigation/navigation_obstacle_3d.cpp
+@@ -40,9 +40,6 @@
+ #include "servers/navigation_3d/navigation_server_3d.h"
+ #include "servers/rendering/rendering_server.h"
+ 
+-Callable NavigationObstacle3D::_navmesh_source_geometry_parsing_callback;
+-RID NavigationObstacle3D::_navmesh_source_geometry_parser;
+-
+ void NavigationObstacle3D::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("get_rid"), &NavigationObstacle3D::get_rid);
+ 
+@@ -429,13 +426,22 @@ PackedStringArray NavigationObstacle3D::get_configuration_warnings() const {
+ 	return warnings;
+ }
+ 
++RID NavigationObstacle3D::navmesh_source_geometry_parser;
++
+ void NavigationObstacle3D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&NavigationObstacle3D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
++	NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&NavigationObstacle3D::navmesh_parse_source_geometry));
++}
++
++void NavigationObstacle3D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer3D::get_singleton()) {
++		NavigationServer3D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void NavigationObstacle3D::navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/3d/navigation/navigation_obstacle_3d.h b/scene/3d/navigation/navigation_obstacle_3d.h
+index b7dadd0cc8b846e6e282034bd3bbf352a85d65cc..c50238065ca161128511cc1a8ba781b75f6cbab1 100644
+--- a/scene/3d/navigation/navigation_obstacle_3d.h
++++ b/scene/3d/navigation/navigation_obstacle_3d.h
+@@ -127,11 +127,11 @@ public:
+ 	PackedStringArray get_configuration_warnings() const override;
+ 
+ private:
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node);
+ 
+ private:
+diff --git a/scene/3d/physics/static_body_3d.cpp b/scene/3d/physics/static_body_3d.cpp
+index cfa8d5c2b1ee12f24b19f9931ea04a2e61d05694..0386e36731b6f58998c1ce141d85406ba8165782 100644
+--- a/scene/3d/physics/static_body_3d.cpp
++++ b/scene/3d/physics/static_body_3d.cpp
+@@ -49,8 +49,6 @@
+ #include "scene/resources/navigation_mesh.h"
+ #include "servers/navigation_3d/navigation_server_3d.h"
+ 
+-Callable StaticBody3D::_navmesh_source_geometry_parsing_callback;
+-RID StaticBody3D::_navmesh_source_geometry_parser;
+ #endif // NAVIGATION_3D_DISABLED
+ 
+ void StaticBody3D::set_physics_material_override(const Ref<PhysicsMaterial> &p_physics_material_override) {
+@@ -101,13 +99,22 @@ void StaticBody3D::_reload_physics_characteristics() {
+ }
+ 
+ #ifndef NAVIGATION_3D_DISABLED
++RID StaticBody3D::navmesh_source_geometry_parser;
++
+ void StaticBody3D::navmesh_parse_init() {
+ 	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
+-	if (!_navmesh_source_geometry_parser.is_valid()) {
+-		_navmesh_source_geometry_parsing_callback = callable_mp_static(&StaticBody3D::navmesh_parse_source_geometry);
+-		_navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
+-		NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
++	if (navmesh_source_geometry_parser.is_valid()) {
++		return;
++	}
++	navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
++	NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(navmesh_source_geometry_parser, callable_mp_static(&StaticBody3D::navmesh_parse_source_geometry));
++}
++
++void StaticBody3D::navmesh_parse_finish() {
++	if (navmesh_source_geometry_parser.is_valid() && NavigationServer3D::get_singleton()) {
++		NavigationServer3D::get_singleton()->free_rid(navmesh_source_geometry_parser);
+ 	}
++	navmesh_source_geometry_parser = RID();
+ }
+ 
+ void StaticBody3D::navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node) {
+diff --git a/scene/3d/physics/static_body_3d.h b/scene/3d/physics/static_body_3d.h
+index 7d1291b2d90c77a0f4cf38b7a581271b1b0973d4..5902af93af7ebdc99d265a3c06831e199bfbd803 100644
+--- a/scene/3d/physics/static_body_3d.h
++++ b/scene/3d/physics/static_body_3d.h
+@@ -67,11 +67,12 @@ private:
+ 	void _reload_physics_characteristics();
+ 
+ #ifndef NAVIGATION_3D_DISABLED
+-	static Callable _navmesh_source_geometry_parsing_callback;
+-	static RID _navmesh_source_geometry_parser;
++private:
++	static RID navmesh_source_geometry_parser;
+ 
+ public:
+ 	static void navmesh_parse_init();
++	static void navmesh_parse_finish();
+ 	static void navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_navigation_mesh, Ref<NavigationMeshSourceGeometryData3D> p_source_geometry_data, Node *p_node);
+ #endif // NAVIGATION_3D_DISABLED
+ };
+diff --git a/scene/register_scene_types.cpp b/scene/register_scene_types.cpp
+index d0441332794d8b5900a845b921308be5b96fc31b..102aafa0557872366ee79c79f7c4b35b466120d7 100644
+--- a/scene/register_scene_types.cpp
++++ b/scene/register_scene_types.cpp
+@@ -1356,6 +1356,25 @@ void unregister_scene_types() {
+ 
+ 	SceneDebugger::deinitialize();
+ 
++#ifndef NAVIGATION_2D_DISABLED
++	MeshInstance2D::navmesh_parse_finish();
++	MultiMeshInstance2D::navmesh_parse_finish();
++	NavigationObstacle2D::navmesh_parse_finish();
++	Polygon2D::navmesh_parse_finish();
++#ifndef PHYSICS_2D_DISABLED
++	StaticBody2D::navmesh_parse_finish();
++#endif // PHYSICS_2D_DISABLED
++#endif // NAVIGATION_2D_DISABLED
++
++#ifndef NAVIGATION_3D_DISABLED
++	MeshInstance3D::navmesh_parse_finish();
++	MultiMeshInstance3D::navmesh_parse_finish();
++	NavigationObstacle3D::navmesh_parse_finish();
++#ifndef PHYSICS_3D_DISABLED
++	StaticBody3D::navmesh_parse_finish();
++#endif // PHYSICS_3D_DISABLED
++#endif // NAVIGATION_3D_DISABLED
++
+ 	if constexpr (GD_IS_CLASS_ENABLED(TextureLayered)) {
+ 		ResourceLoader::remove_resource_format_loader(resource_loader_texture_layered);
+ 		resource_loader_texture_layered.unref();
+diff --git a/scene/resources/3d/fog_material.cpp b/scene/resources/3d/fog_material.cpp
+index 61b394ecdc928d56bc98920696e035a3792f2bac..4e52687a86ce6e1272bce376fa62b7d05311833e 100644
+--- a/scene/resources/3d/fog_material.cpp
++++ b/scene/resources/3d/fog_material.cpp
+@@ -137,6 +137,7 @@ void FogMaterial::cleanup_shader() {
+ 		ERR_FAIL_NULL(RenderingServer::get_singleton());
+ 		RS::get_singleton()->free_rid(shader);
+ 	}
++	shader = RID();
+ }
+ 
+ void FogMaterial::_update_shader() {
+diff --git a/scene/resources/blit_material.cpp b/scene/resources/blit_material.cpp
+index d4266a8a00831e85feca0392d02f228580b13ce4..4bff2014d1a05d05fccd81ce5b03929fd85c091f 100644
+--- a/scene/resources/blit_material.cpp
++++ b/scene/resources/blit_material.cpp
+@@ -120,6 +120,7 @@ void BlitMaterial::cleanup_shader() {
+ 		if (shader_cache[i].is_valid()) {
+ 			RS::get_singleton()->free_rid(shader_cache[i]);
+ 		}
++		shader_cache[i] = RID();
+ 	}
+ }
+ 
+diff --git a/scene/resources/canvas_item_material.cpp b/scene/resources/canvas_item_material.cpp
+index 004950549e52ca278d0c7f5b04fc8a2964976290..c98eed91e03a723a9179d254234b0098b7544a80 100644
+--- a/scene/resources/canvas_item_material.cpp
++++ b/scene/resources/canvas_item_material.cpp
+@@ -53,6 +53,11 @@ void CanvasItemMaterial::finish_shaders() {
+ 
+ 	memdelete(shader_names);
+ 	shader_names = nullptr;
++	MutexLock lock(material_mutex);
++	for (const KeyValue<MaterialKey, ShaderData> &entry : shader_map) {
++		RS::get_singleton()->free_rid(entry.value.shader);
++	}
++	shader_map.clear();
+ }
+ 
+ void CanvasItemMaterial::_update_shader() {
+diff --git a/scene/resources/material.cpp b/scene/resources/material.cpp
+index 6e95cbf5bc2e34848ef9925a85286fd4bc80007f..96f869457d919582d69eb7d4799ae3f6cc35496b 100644
+--- a/scene/resources/material.cpp
++++ b/scene/resources/material.cpp
+@@ -654,6 +654,11 @@ void BaseMaterial3D::finish_shaders() {
+ 
+ 	memdelete(shader_names);
+ 	shader_names = nullptr;
++	MutexLock lock(shader_map_mutex);
++	for (const KeyValue<MaterialKey, ShaderData> &entry : shader_map) {
++		RS::get_singleton()->free_rid(entry.value.shader);
++	}
++	shader_map.clear();
+ }
+ 
+ void BaseMaterial3D::_update_shader() {
+diff --git a/scene/resources/particle_process_material.cpp b/scene/resources/particle_process_material.cpp
+index de5236ee903d21e34618d014c6e424d2dcd5a925..ba35be9e5c644ccee709285b52c6ef594ce461e5 100644
+--- a/scene/resources/particle_process_material.cpp
++++ b/scene/resources/particle_process_material.cpp
+@@ -155,6 +155,11 @@ void ParticleProcessMaterial::finish_shaders() {
+ 
+ 	memdelete(shader_names);
+ 	shader_names = nullptr;
++	MutexLock lock(shader_map_mutex);
++	for (const KeyValue<MaterialKey, ShaderData> &entry : shader_map) {
++		RS::get_singleton()->free_rid(entry.value.shader);
++	}
++	shader_map.clear();
+ }
+ 
+ void ParticleProcessMaterial::_update_shader() {

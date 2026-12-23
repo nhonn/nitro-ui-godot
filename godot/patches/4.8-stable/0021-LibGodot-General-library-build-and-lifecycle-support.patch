@@ -1,0 +1,456 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Fri, 18 Sep 2026 13:56:27 +0200
+Subject: [PATCH 21/32] LibGodot: General library build and lifecycle support
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ SConstruct                            |  2 +-
+ core/core_string_names.h              |  6 ++-
+ core/extension/godot_instance.cpp     |  5 ++-
+ doc/classes/GodotInstance.xml         |  6 +++
+ main/main.cpp                         | 10 +++++
+ platform/android/api/api.cpp          | 42 ------------------
+ platform/android/api/api.h            |  2 +
+ platform/ios/api/api.cpp              |  6 +++
+ platform/macos/libgodot_macos.mm      |  6 ++-
+ platform/platform_builders.py         | 10 +++++
+ platform/register_platform_apis.h     |  2 +
+ platform/visionos/api/api.cpp         |  6 +++
+ platform/visionos/api/api.h           |  2 +
+ platform/web/api/api.cpp              |  6 +++
+ platform/web/api/api.h                |  2 +
+ platform/windows/SCsub                | 61 ++++++++++++++-------------
+ platform/windows/libgodot_windows.cpp |  7 ++-
+ 17 files changed, 104 insertions(+), 77 deletions(-)
+
+diff --git a/SConstruct b/SConstruct
+index 18538d363fb3ea9a5ff44b78bf2df970b3ad044d..26dd2efea895d57b251dbf5188f12666928dec85 100644
+--- a/SConstruct
++++ b/SConstruct
+@@ -1118,7 +1118,7 @@ if env["brotli"]:
+ if not env["disable_overrides"]:
+     env.Append(CPPDEFINES=["OVERRIDE_ENABLED"])
+ 
+-if env.editor_build or not env["disable_path_overrides"]:
++if env.editor_build or not env["disable_path_overrides"] or env["library_type"] != "executable":
+     env.Append(CPPDEFINES=["OVERRIDE_PATH_ENABLED"])
+ 
+ if not env["verbose"]:
+diff --git a/core/core_string_names.h b/core/core_string_names.h
+index 3a45152f17db1e79a956e8edd40ca32ddb79d78c..224b1deb5f5f17e8a326d4fe8895fa0f5a456409 100644
+--- a/core/core_string_names.h
++++ b/core/core_string_names.h
+@@ -36,7 +36,11 @@ class CoreStringNames {
+ 	inline static CoreStringNames *singleton = nullptr;
+ 
+ public:
+-	static void create() { singleton = memnew(CoreStringNames); }
++	static void create() {
++		if (singleton == nullptr) {
++			singleton = memnew(CoreStringNames);
++		}
++	}
+ 	static void free() {
+ 		memdelete(singleton);
+ 		singleton = nullptr;
+diff --git a/core/extension/godot_instance.cpp b/core/extension/godot_instance.cpp
+index 2c114fae5537206b4288e2dcf1369d8dab7072b0..d1404e41fa124cdbf9ed3db73d7b0747a3ae9b3b 100644
+--- a/core/extension/godot_instance.cpp
++++ b/core/extension/godot_instance.cpp
+@@ -41,6 +41,7 @@ void GodotInstance::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("start"), &GodotInstance::start);
+ 	ClassDB::bind_method(D_METHOD("is_started"), &GodotInstance::is_started);
+ 	ClassDB::bind_method(D_METHOD("iteration"), &GodotInstance::iteration);
++	ClassDB::bind_method(D_METHOD("stop"), &GodotInstance::stop);
+ 	ClassDB::bind_method(D_METHOD("focus_in"), &GodotInstance::focus_in);
+ 	ClassDB::bind_method(D_METHOD("focus_out"), &GodotInstance::focus_out);
+ 	ClassDB::bind_method(D_METHOD("pause"), &GodotInstance::pause);
+@@ -91,8 +92,8 @@ bool GodotInstance::is_started() {
+ }
+ 
+ bool GodotInstance::iteration() {
+-	if (callbacks) {
+-		callbacks->before_iteration(this);
++	if (!started) {
++		return true;
+ 	}
+ 	DisplayServer::get_singleton()->process_events();
+ 	bool exit = Main::iteration();
+diff --git a/doc/classes/GodotInstance.xml b/doc/classes/GodotInstance.xml
+index f8778f51e3d71920578371f0353901dde4028051..81586ad8694f5fb32f655f601b5c918866025f33 100644
+--- a/doc/classes/GodotInstance.xml
++++ b/doc/classes/GodotInstance.xml
+@@ -51,5 +51,11 @@
+ 				Finishes this instance's startup sequence. Returns [code]true[/code] on success.
+ 			</description>
+ 		</method>
++		<method name="stop">
++			<return type="void" />
++			<description>
++				Stops this instance's main loop. Has no effect if the instance has not been started.
++			</description>
++		</method>
+ 	</methods>
+ </class>
+diff --git a/main/main.cpp b/main/main.cpp
+index f24147c8a1698088c6d11a356086a0bdfab9a04e..36dc81b2b52bd557f026f58432b3bd008244961a 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -809,6 +809,7 @@ Error Main::test_setup() {
+ 
+ 	ClassDB::set_current_api(ClassDB::API_CORE);
+ #endif
++	register_core_platform_apis();
+ 	register_platform_apis();
+ 
+ 	// Theme needs modules to be initialized so that sub-resources can be loaded.
+@@ -874,6 +875,7 @@ void Main::test_cleanup() {
+ 	uninitialize_modules(MODULE_INITIALIZATION_LEVEL_SCENE);
+ 
+ 	unregister_platform_apis();
++	unregister_core_platform_apis();
+ 	unregister_driver_types();
+ 	unregister_scene_types();
+ 
+@@ -1028,6 +1030,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 
+ 	register_core_types();
+ 	register_core_driver_types();
++	register_core_platform_apis();
+ 
+ 	register_core_platform_apis();
+ 
+@@ -2525,6 +2528,12 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 		rendering_method = "gl_compatibility";
+ 		default_renderer_mobile = "gl_compatibility";
+ 	}
++#else
++	if (rendering_driver.is_empty() && rendering_method.is_empty() && project_manager) {
++		rendering_driver = "vulkan";
++		rendering_method = "mobile";
++		default_renderer_mobile = "mobile";
++	}
+ #endif
+ 
+ #if defined(IOS_SIMULATOR) && defined(ANGLE_ENABLED)
+@@ -3098,6 +3107,7 @@ error:
+ 	memdelete(packed_data);
+ 	packed_data = nullptr;
+ 
++	unregister_core_platform_apis();
+ 	unregister_core_driver_types();
+ 	unregister_core_extensions();
+ 
+diff --git a/platform/android/api/api.cpp b/platform/android/api/api.cpp
+index 09b88e06a24e23d782d1de95370efc4548e33fd4..9e2d6e51c63491d45b37190e3d3f12b23063b8b3 100644
+--- a/platform/android/api/api.cpp
++++ b/platform/android/api/api.cpp
+@@ -42,49 +42,7 @@
+ static JavaClassWrapper *java_class_wrapper = nullptr;
+ #endif
+ 
+-#if !defined(ANDROID_ENABLED)
+-// Dummy RenderingNativeSurfaceAndroid implementation
+-
+-void RenderingNativeSurfaceAndroid::_bind_methods() {
+-	ClassDB::bind_static_method("RenderingNativeSurfaceAndroid", D_METHOD("create", "window", "width", "height"), &RenderingNativeSurfaceAndroid::create_api);
+-	ClassDB::bind_method(D_METHOD("get_window"), &RenderingNativeSurfaceAndroid::get_window_api);
+-	ClassDB::bind_method(D_METHOD("get_width"), &RenderingNativeSurfaceAndroid::get_width);
+-	ClassDB::bind_method(D_METHOD("get_height"), &RenderingNativeSurfaceAndroid::get_height);
+-}
+-
+-Ref<RenderingNativeSurfaceAndroid> RenderingNativeSurfaceAndroid::create_api(uint64_t p_window, uint32_t p_width, uint32_t p_height) {
+-	return RenderingNativeSurfaceAndroid::create((ANativeWindow *)p_window, p_width, p_height);
+-}
+-
+-Ref<RenderingNativeSurfaceAndroid> RenderingNativeSurfaceAndroid::create(ANativeWindow *p_window, uint32_t p_width, uint32_t p_height) {
+-	Ref<RenderingNativeSurfaceAndroid> result;
+-	return result;
+-}
+-
+-RenderingContextDriver *RenderingNativeSurfaceAndroid::create_rendering_context(const String &p_rendering_driver) {
+-	return nullptr;
+-}
+-
+-GLManager *RenderingNativeSurfaceAndroid::create_gl_manager(const String &p_rendering_driver) {
+-	return nullptr;
+-}
+-
+-void *RenderingNativeSurfaceAndroid::get_native_id() const {
+-	return nullptr;
+-}
+-
+-RenderingNativeSurfaceAndroid::RenderingNativeSurfaceAndroid() {
+-	// Does nothing.
+-}
+-
+-RenderingNativeSurfaceAndroid::~RenderingNativeSurfaceAndroid() {
+-	// Does nothing.
+-}
+-
+-#endif
+-
+ void register_core_android_api() {
+-	GDREGISTER_ABSTRACT_CLASS(RenderingNativeSurfaceAndroid);
+ }
+ 
+ void unregister_core_android_api() {
+diff --git a/platform/android/api/api.h b/platform/android/api/api.h
+index 2be6c59b3dff4774472c53d006471f321c5207e0..f902e02aa7e56359104d5d013078efb66f921dd0 100644
+--- a/platform/android/api/api.h
++++ b/platform/android/api/api.h
+@@ -30,5 +30,7 @@
+ 
+ #pragma once
+ 
++void register_core_android_api();
++void unregister_core_android_api();
+ void register_android_api();
+ void unregister_android_api();
+diff --git a/platform/ios/api/api.cpp b/platform/ios/api/api.cpp
+index b929d086ba5c8974f0bd7905533e9720fc8eca6f..d181906e95fe1a3e17bd7345eaf8ff2e8e8cb5e6 100644
+--- a/platform/ios/api/api.cpp
++++ b/platform/ios/api/api.cpp
+@@ -30,6 +30,12 @@
+ 
+ #include "api.h"
+ 
++void register_core_ios_api() {
++}
++
++void unregister_core_ios_api() {
++}
++
+ #if defined(IOS_ENABLED)
+ 
+ #include "drivers/apple/rendering_native_surface_apple.h"
+diff --git a/platform/macos/libgodot_macos.mm b/platform/macos/libgodot_macos.mm
+index ba782fb2fb83015c159305201b476d79e3deb476..2c0423cb63c21a731862aa550ed1dc9e3d506335 100644
+--- a/platform/macos/libgodot_macos.mm
++++ b/platform/macos/libgodot_macos.mm
+@@ -32,7 +32,12 @@
+ 
+ #include "core/extension/godot_instance.h"
+ #include "core/extension/libgodot.h"
++#include "core/string/string_name.h"
++#include "editor/plugins/editor_plugin.h"
+ #include "main/main.h"
++#include "scene/main/scene_tree.h"
++#include "servers/display/display_server.h"
++#include "servers/movie_writer/movie_writer.h"
+ 
+ static GodotInstance *instance = nullptr;
+ 
+@@ -68,7 +73,6 @@ void libgodot_destroy_godot_instance(GDExtensionObjectPtr p_godot_instance) {
+ 		godot_instance->stop();
+ 		memdelete(godot_instance);
+ 		instance = nullptr;
+-
+ 		Main::cleanup(true);
+ 		delete OS_MacOS_NSApp::get_singleton();
+ 	}
+diff --git a/platform/platform_builders.py b/platform/platform_builders.py
+index 155e22a2f34fc627e39c06590eacd6e8a79e9fa6..c3c8a1ab7140345e63b54554c6dad07593d5b1b8 100644
+--- a/platform/platform_builders.py
++++ b/platform/platform_builders.py
+@@ -26,6 +26,8 @@ def register_platform_apis_builder(target, source, env):
+     api_inc = "\n".join([f'#include "{p}/api/api.h"' for p in platforms])
+     api_reg = "\n\t".join([f"register_{p}_api();" for p in platforms])
+     api_unreg = "\n\t".join([f"unregister_{p}_api();" for p in platforms])
++    reg_core_apis = "\n".join([f"\tregister_core_{p}_api();" for p in platforms])
++    unreg_core_apis = "\n".join([f"\tunregister_core_{p}_api();" for p in platforms])
+     with methods.generated_wrapper(str(target[0])) as file:
+         file.write(
+             f"""\
+@@ -40,5 +42,13 @@ void register_platform_apis() {{
+ void unregister_platform_apis() {{
+ 	{api_unreg}
+ }}
++
++void register_core_platform_apis() {{
++{reg_core_apis}
++}}
++
++void unregister_core_platform_apis() {{
++{unreg_core_apis}
++}}
+ """
+         )
+diff --git a/platform/register_platform_apis.h b/platform/register_platform_apis.h
+index 265f313c25e42035aa3033e741a6cce3ea68838d..dfee8ea2c911b93d0835c351b5abe8ac43566c93 100644
+--- a/platform/register_platform_apis.h
++++ b/platform/register_platform_apis.h
+@@ -30,5 +30,7 @@
+ 
+ #pragma once
+ 
++void register_core_platform_apis();
+ void register_platform_apis();
++void unregister_core_platform_apis();
+ void unregister_platform_apis();
+diff --git a/platform/visionos/api/api.cpp b/platform/visionos/api/api.cpp
+index a50eadff4f883cfad604dcb4a4d67a1d0bd2e713..aec5aab1ee6a26e8756097a641e2815f66cd6fc7 100644
+--- a/platform/visionos/api/api.cpp
++++ b/platform/visionos/api/api.cpp
+@@ -30,6 +30,12 @@
+ 
+ #include "api.h"
+ 
++void register_core_visionos_api() {
++}
++
++void unregister_core_visionos_api() {
++}
++
+ #if defined(VISIONOS_ENABLED)
+ 
+ void register_visionos_api() {
+diff --git a/platform/visionos/api/api.h b/platform/visionos/api/api.h
+index 0c216f67587a23ca4dea9409a84c622f7efdc3fe..e8160bb12e1a2f8e005928b7ea2b4b854356eea9 100644
+--- a/platform/visionos/api/api.h
++++ b/platform/visionos/api/api.h
+@@ -35,6 +35,8 @@ extern void godot_apple_embedded_plugins_initialize();
+ extern void godot_apple_embedded_plugins_deinitialize();
+ #endif
+ 
++void register_core_visionos_api();
++void unregister_core_visionos_api();
+ void register_visionos_api();
+ void unregister_visionos_api();
+ 
+diff --git a/platform/web/api/api.cpp b/platform/web/api/api.cpp
+index 2eab67b0c71e2fefbf85116da6cf15d19c9cb366..cdeaf3cf8398d101575969959016652434c24768 100644
+--- a/platform/web/api/api.cpp
++++ b/platform/web/api/api.cpp
+@@ -37,6 +37,12 @@
+ 
+ static JavaScriptBridge *javascript_bridge_singleton;
+ 
++void register_core_web_api() {
++}
++
++void unregister_core_web_api() {
++}
++
+ void register_web_api() {
+ 	GDREGISTER_ABSTRACT_CLASS(JavaScriptObject);
+ 	GDREGISTER_ABSTRACT_CLASS(JavaScriptBridge);
+diff --git a/platform/web/api/api.h b/platform/web/api/api.h
+index c440da3b98287b35aed63cd605cfff68abe5b3b7..bd6ac3ff4a2b93fd76e5982f1eb80e01cd678186 100644
+--- a/platform/web/api/api.h
++++ b/platform/web/api/api.h
+@@ -30,5 +30,7 @@
+ 
+ #pragma once
+ 
++void register_core_web_api();
++void unregister_core_web_api();
+ void register_web_api();
+ void unregister_web_api();
+diff --git a/platform/windows/SCsub b/platform/windows/SCsub
+index 0339d14e94bfc305def0075424e40936b0271590..f32a7112529602cb15709514866ea58a6e3fa689 100644
+--- a/platform/windows/SCsub
++++ b/platform/windows/SCsub
+@@ -88,39 +88,42 @@ env.add_source_files(sources, common_win)
+ sources += res_obj
+ 
+ if env["library_type"] == "static_library":
+-    prog = env.add_library("#bin/godot", sources, PROGSUFFIX=env["PROGSUFFIX"])
++    prog = env.add_library("#bin/godot", sources)
++    arrange_program_clean(prog)
+ elif env["library_type"] == "shared_library":
+-    prog = env.add_shared_library("#bin/godot", sources, PROGSUFFIX=env["PROGSUFFIX"])
+-else:
++    prog = env.add_shared_library("#bin/godot", sources)
++    arrange_program_clean(prog)
++else:  # building executable
+     prog = env.add_program("#bin/godot", sources, PROGSUFFIX=env["PROGSUFFIX"])
+-arrange_program_clean(prog)
+-
+-env.Depends(prog, "godot.manifest")
+-if env.msvc:
+-    env.Depends(prog, "godot.natvis")
+-
+-# Build console wrapper app.
+-if env["windows_subsystem"] == "gui":
+-    if env.editor_build:
+-        res_wrap_file = "godot_res_wrap.rc"
+-        res_wrap_target = "godot_res_wrap" + env["OBJSUFFIX"]
+-    else:
+-        res_wrap_file = "godot_res_wrap_template.rc"
+-        res_wrap_target = "godot_res_wrap_template" + env["OBJSUFFIX"]
+-    res_wrap_obj = env_wrap.RES(res_wrap_target, res_wrap_file)
+-    env_wrap.Depends(res_wrap_obj, "#core/version_generated.gen.h")
++    arrange_program_clean(prog)
+ 
+     if env.msvc:
+-        env_wrap.Append(LINKFLAGS=["/SUBSYSTEM:CONSOLE"])
+-        env_wrap.Append(LINKFLAGS=["version.lib"])
+-    else:
+-        env_wrap.Append(LINKFLAGS=["-Wl,--subsystem,console"])
+-        env_wrap.Append(LIBS=["version"])
+-
+-    prog_wrap = env_wrap.add_program("#bin/godot", common_win_wrap + res_wrap_obj, PROGSUFFIX=env["PROGSUFFIX_WRAP"])
+-    arrange_program_clean(prog_wrap)
+-    env_wrap.Depends(prog_wrap, prog)
+-    sources += common_win_wrap + res_wrap_obj
++        env.Depends(prog, "godot.natvis")
++
++    # Build console wrapper app.
++    if env["windows_subsystem"] == "gui":
++        if env.editor_build:
++            res_wrap_file = "godot_res_wrap.rc"
++            res_wrap_target = "godot_res_wrap" + env["OBJSUFFIX"]
++        else:
++            res_wrap_file = "godot_res_wrap_template.rc"
++            res_wrap_target = "godot_res_wrap_template" + env["OBJSUFFIX"]
++        res_wrap_obj = env_wrap.RES(res_wrap_target, res_wrap_file)
++        env_wrap.Depends(res_wrap_obj, "#core/version_generated.gen.h")
++
++        if env.msvc:
++            env_wrap.Append(LINKFLAGS=["/SUBSYSTEM:CONSOLE"])
++            env_wrap.Append(LINKFLAGS=["version.lib"])
++        else:
++            env_wrap.Append(LINKFLAGS=["-Wl,--subsystem,console"])
++            env_wrap.Append(LIBS=["version"])
++
++        prog_wrap = env_wrap.add_program(
++            "#bin/godot", common_win_wrap + res_wrap_obj, PROGSUFFIX=env["PROGSUFFIX_WRAP"]
++        )
++        arrange_program_clean(prog_wrap)
++        env_wrap.Depends(prog_wrap, prog)
++        sources += common_win_wrap + res_wrap_obj
+ 
+ if env["d3d12"]:
+     dxc_target_aliases = {
+diff --git a/platform/windows/libgodot_windows.cpp b/platform/windows/libgodot_windows.cpp
+index 46cd66fe044b997cfdb2361d8b5f33748d7cc100..fdabaf6060b4935da1c07642084ecf86c3cf0e01 100644
+--- a/platform/windows/libgodot_windows.cpp
++++ b/platform/windows/libgodot_windows.cpp
+@@ -32,14 +32,19 @@
+ 
+ #include "core/extension/godot_instance.h"
+ #include "core/extension/libgodot.h"
++#include "core/string/string_name.h"
++#include "editor/plugins/editor_plugin.h"
+ #include "main/main.h"
++#include "scene/main/scene_tree.h"
++#include "servers/display/display_server.h"
++#include "servers/movie_writer/movie_writer.h"
+ 
+ static GodotInstance *instance = nullptr;
+ 
+ GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func) {
+ 	ERR_FAIL_COND_V_MSG(instance != nullptr, nullptr, "Only one Godot Instance may be created at a time.");
+ 
+-	new OS_Windows(GetModuleHandle(nullptr));
++	OS_Windows *os = new OS_Windows(GetModuleHandle(nullptr));
+ 
+ 	Error err = Main::setup(p_argv[0], p_argc - 1, &p_argv[1], false);
+ 	if (err != OK) {

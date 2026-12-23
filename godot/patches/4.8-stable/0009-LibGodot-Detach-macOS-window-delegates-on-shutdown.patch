@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabor Koncz <gabor.koncz@migeran.com>
+Date: Thu, 24 Sep 2026 13:42:52 +0200
+Subject: [PATCH 09/32] LibGodot: Detach macOS window delegates on shutdown
+
+Developed by [Migeran](https://migeran.com)
+Sponsored by [Xibbon Inc.](https://xibbon.com).
+
+Co-Authored-By: Gergely Kis <gergely.kis@migeran.com>
+Co-Authored-By: Roland Vigh <roland.vigh@migeran.com>
+Co-Authored-By: Gabor Pal Korom <gabor.p.korom@migeran.com>
+---
+ platform/macos/display_server_macos.mm | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/platform/macos/display_server_macos.mm b/platform/macos/display_server_macos.mm
+index 5bf838658d8aa2f239b04cac2d82166b42022af5..db61f0c430f4b05b88176446a0673614f1ebee03 100644
+--- a/platform/macos/display_server_macos.mm
++++ b/platform/macos/display_server_macos.mm
+@@ -4097,6 +4097,7 @@ DisplayServerMacOS::~DisplayServerMacOS() {
+ 		HashMap<DisplayServerEnums::WindowID, WindowData>::Iterator F = E;
+ 		++E;
+ 		[F->value.window_object setContentView:nil];
++		[F->value.window_object setDelegate:nil];
+ 		[F->value.window_object close];
+ 	}
+ 
