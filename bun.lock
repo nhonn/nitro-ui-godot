@@ -26,7 +26,7 @@
     },
     "packages/nitro-ui-godot": {
       "name": "nitro-ui-godot",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
       },

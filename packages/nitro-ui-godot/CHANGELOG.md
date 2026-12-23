@@ -4,6 +4,10 @@ All notable changes to `nitro-ui-godot` are documented here. The format follows 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-23
+
+The first release.
+
 ### Added
 
 - Godot 4.8 embedded as a library on iOS and Android, with scripts in `godot/scripts/` that build it from source.
@@ -15,8 +19,5 @@ All notable changes to `nitro-ui-godot` are documented here. The format follows 
 - Generated types for the most used Godot 4.8 classes, enums and signals, exported as `Godot`.
 - The hooks `useGodotEngine`, `useGodotSignal`, `useGodotSingleton` and `useGodotFrameStats`.
 
-### Removed
-
-- The sample `Godot.add` and `Godot.greet` methods. `Godot` now holds the generated types.
-
-[Unreleased]: https://github.com/nhonn/nitro-ui-godot/commits/master
+[Unreleased]: https://github.com/nhonn/nitro-ui-godot/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/nhonn/nitro-ui-godot/releases/tag/v0.1.0
