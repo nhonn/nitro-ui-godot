@@ -1,0 +1,76 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/sandbox_2d.gd" id="1_sandbox"]
+[ext_resource type="Script" path="res://scripts/sandbox_player.gd" id="2_player"]
+
+[sub_resource type="WorldBoundaryShape2D" id="Boundary_floor"]
+normal = Vector2(0, -1)
+
+[sub_resource type="WorldBoundaryShape2D" id="Boundary_ceiling"]
+normal = Vector2(0, 1)
+
+[sub_resource type="WorldBoundaryShape2D" id="Boundary_left"]
+normal = Vector2(1, 0)
+
+[sub_resource type="WorldBoundaryShape2D" id="Boundary_right"]
+normal = Vector2(-1, 0)
+
+[sub_resource type="RectangleShape2D" id="Shape_goal"]
+size = Vector2(120, 48)
+
+[sub_resource type="CapsuleShape2D" id="Shape_player"]
+radius = 16.0
+height = 48.0
+
+[sub_resource type="Gradient" id="Gradient_burst"]
+offsets = PackedFloat32Array(0, 0.5, 1)
+colors = PackedColorArray(1, 0.95, 0.6, 1, 1, 0.5, 0.25, 0.8, 0.9, 0.2, 0.4, 0)
+
+[node name="Sandbox2D" type="Node2D"]
+script = ExtResource("1_sandbox")
+
+[node name="Walls" type="StaticBody2D" parent="."]
+
+[node name="Floor" type="CollisionShape2D" parent="Walls"]
+shape = SubResource("Boundary_floor")
+
+[node name="Ceiling" type="CollisionShape2D" parent="Walls"]
+shape = SubResource("Boundary_ceiling")
+
+[node name="Left" type="CollisionShape2D" parent="Walls"]
+shape = SubResource("Boundary_left")
+
+[node name="Right" type="CollisionShape2D" parent="Walls"]
+shape = SubResource("Boundary_right")
+
+[node name="Goal" type="Area2D" parent="."]
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Goal"]
+shape = SubResource("Shape_goal")
+
+[node name="Bodies" type="Node2D" parent="."]
+
+[node name="Player" type="CharacterBody2D" parent="."]
+script = ExtResource("2_player")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Player"]
+shape = SubResource("Shape_player")
+
+[node name="Burst" type="CPUParticles2D" parent="."]
+emitting = false
+amount = 48
+lifetime = 0.9
+one_shot = true
+explosiveness = 0.95
+direction = Vector2(0, -1)
+spread = 180.0
+gravity = Vector2(0, 500)
+initial_velocity_min = 90.0
+initial_velocity_max = 280.0
+scale_amount_min = 3.0
+scale_amount_max = 7.0
+color_ramp = SubResource("Gradient_burst")
+
+[node name="Blip" type="AudioStreamPlayer" parent="."]
+volume_db = -14.0
+max_polyphony = 4
