@@ -5,7 +5,7 @@
 
 [Godot Engine](https://godotengine.org) 4.8 for [NitroUI](https://nitro-ui.com) apps on iOS and Android. It shows a Godot project in a native view, and reads and controls its nodes from TypeScript with synchronous, typed calls.
 
-> **Status:** early development. There is no release yet, and the API can still change. Until the first release, [build the engine from source](#build-the-engine).
+> **Status:** early development. The API can still change before 1.0.
 
 ```tsx
 import { GodotView, resolveBundledPath, useGodotEngine } from 'nitro-ui-godot'
@@ -39,7 +39,7 @@ Install it with `bun add nitro-ui-godot`. The [package README](packages/nitro-ui
 
 ## Build the engine
 
-The Godot libraries aren't in git. Build them once before you run the example or the native tests:
+The Godot libraries aren't in git. Without a local build, the native builds download the prebuilt engine pinned in `godot.json`. To build them yourself, for example to change the engine:
 
 ```sh
 uv tool install --python 3.12 --with zstandard scons

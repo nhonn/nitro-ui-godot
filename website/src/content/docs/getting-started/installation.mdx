@@ -15,14 +15,10 @@ bun run nitro-ui prepare
 
 The NitroUI CLI finds the package through its `nitro.json`, generates its bindings, and links its Swift package and Kotlin sources. There is nothing to link by hand.
 
-There is no npm release yet. Until then, work from a clone of the [repository](https://github.com/nhonn/nitro-ui-godot).
-
 </Step>
 <Step title="Get the engine">
 
 The Godot libraries are too large for npm. The native builds use the ones in the package's `vendor/` directory if you [built them](/resources/building-godot). Otherwise they download the release pinned in the package's `godot.json` and verify its checksum.
-
-That release isn't published yet, so native builds fail without a local engine. Build it once with the scripts in `godot/scripts/`.
 
 </Step>
 <Step title="Export your Godot project">

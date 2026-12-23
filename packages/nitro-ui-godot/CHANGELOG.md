@@ -4,6 +4,12 @@ All notable changes to `nitro-ui-godot` are documented here. The format follows 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
+### Fixed
+
+- Native builds failed without a local engine build, because the prebuilt Godot engine that `godot.json` pins was not published. The release `godot-v4.8.0-nitro.1` now exists, and `godot.json` has its checksums.
+
 ## [0.1.0] - 2026-12-23
 
 The first release.
@@ -19,5 +25,6 @@ The first release.
 - Generated types for the most used Godot 4.8 classes, enums and signals, exported as `Godot`.
 - The hooks `useGodotEngine`, `useGodotSignal`, `useGodotSingleton` and `useGodotFrameStats`.
 
-[Unreleased]: https://github.com/nhonn/nitro-ui-godot/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/nhonn/nitro-ui-godot/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/nhonn/nitro-ui-godot/releases/tag/v0.1.1
 [0.1.0]: https://github.com/nhonn/nitro-ui-godot/releases/tag/v0.1.0
