@@ -1,0 +1,51 @@
+---
+import SectionHeader from "./SectionHeader.astro";
+
+// The old site's hand-drawn 24px icons, stroked in the text colour.
+const features = [
+  {
+    title: "Synchronous calls",
+    description: "add() returns on the JavaScript thread, with no bridge round trip.",
+    href: "/api/nitro-ui-godot#add",
+    paths: ["M13 3L5 14h6l-1 7 8-11h-6z"],
+  },
+  {
+    title: "Async calls",
+    description: "greet() resolves a Promise computed off the JavaScript thread.",
+    href: "/api/nitro-ui-godot#greet",
+    paths: ["M20 12a8 8 0 1 1-2.3-5.6", "M20 4v4h-4"],
+  },
+  {
+    title: "Zero linking",
+    description: "bun run nitro-ui prepare finds the module and links it on both platforms.",
+    href: "/getting-started/installation",
+    paths: ["M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1", "M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"],
+  },
+  {
+    title: "Native tests",
+    description: "Harness tests run inside the example app on a simulator and an emulator.",
+    href: "/resources/example-app",
+    paths: ["M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z", "M9 12l2 2 4-4"],
+  },
+];
+---
+
+<section class="pt-16 md:pt-20">
+  <SectionHeader title="Built on Nitro" subtitle="Direct JSI calls into Swift and Kotlin, with types checked end to end." />
+  <div class="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 lg:grid-cols-4">
+    {features.map((feature) => (
+      <a
+        href={feature.href}
+        class="flex flex-col rounded-[24px] border border-border bg-card p-6 text-inherit no-underline transition-[border-color,box-shadow] duration-150 hover:border-primary hover:text-inherit hover:shadow-[rgba(0,0,0,0.04)_0_1px_2px_0]"
+      >
+        <span class="mb-7 flex size-13 items-center justify-center rounded-2xl bg-muted text-heading">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            {feature.paths.map((d) => <path d={d} />)}
+          </svg>
+        </span>
+        <h3 class="m-0 text-xl font-semibold leading-[1.4] text-heading">{feature.title}</h3>
+        <p class="mt-2 mb-0 text-sm leading-normal text-muted-foreground">{feature.description}</p>
+      </a>
+    ))}
+  </div>
+</section>

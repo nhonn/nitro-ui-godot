@@ -1,0 +1,9 @@
+---
+/* The package's CHANGELOG.md, without its own "# Changelog" heading: the page
+   title already is the H1. */
+import * as changelog from "../../../packages/nitro-ui-godot/CHANGELOG.md";
+
+const html = (await changelog.compiledContent()).replace(/^\s*<h1[^>]*>[\s\S]*?<\/h1>\s*/, "");
+---
+
+<Fragment set:html={html} />

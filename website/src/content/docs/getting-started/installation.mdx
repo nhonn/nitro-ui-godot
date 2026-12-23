@@ -1,0 +1,38 @@
+---
+title: Installation
+description: Add nitro-ui-godot to a NitroUI app.
+sidebar:
+  order: 1
+---
+
+```sh
+bun add nitro-ui-godot
+bun run nitro-ui prepare
+```
+
+The NitroUI CLI finds the package through its `nitro.json`, generates its bindings with the app's Nitrogen, and links its Swift package into the iOS build and its Kotlin sources and Gradle dependencies into the Android runtime library. There is nothing to link by hand.
+
+## Match the `nitro-core` version
+
+The package depends on `nitro-core` `1.0.0-alpha.nightly.137.gd4793c40b8b8` exactly, the same nightly NitroUI 0.6.1 and 0.7.0 pin, so apps on those releases need no `overrides`.
+
+The NitroUI CLI requires every module to resolve the same `nitro-core` as the SDK. If your NitroUI release pins another nightly, override both packages in your app's `package.json`:
+
+```json title="package.json"
+{
+  "overrides": {
+    "nitro-core": "<the nightly your NitroUI release pins>",
+    "nitrogen": "<the nightly your NitroUI release pins>"
+  }
+}
+```
+
+Run `bun install` and `bun run nitro-ui prepare` again after adding the overrides.
+
+## Peer dependency
+
+`nitro-ui-renderer` 0.6.1 or newer. NitroUI apps already depend on it.
+
+## Next
+
+Follow the [quick start](/getting-started/quick-start).

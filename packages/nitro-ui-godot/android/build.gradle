@@ -1,0 +1,4 @@
+// NitroUI applies this script to its runtime library, which compiles this module's Kotlin sources.
+// Add the module's Android dependencies here.
+dependencies {
+}

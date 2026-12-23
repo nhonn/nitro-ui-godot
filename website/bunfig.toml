@@ -1,0 +1,3 @@
+[run]
+# Run Astro on the Bun runtime instead of Node.js.
+bun = true

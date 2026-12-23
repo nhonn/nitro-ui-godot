@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in nitro-ui-godot does not work as documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: The smallest code that shows the problem.
+      render: tsx
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message and native logs
+      description: The full `error.message`, plus relevant Xcode console or `adb logcat` lines (filter by `NitroUiGodot`).
+      render: text
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Platforms
+      multiple: true
+      options:
+        - iOS
+        - Android
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Package and SDK versions, plus the device or simulator.
+      value: |
+        - nitro-ui-godot:
+        - nitro-ui-renderer:
+        - nitro-core:
+        - Xcode / Android Gradle Plugin:
+        - Device or simulator, OS version:
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues.
+          required: true

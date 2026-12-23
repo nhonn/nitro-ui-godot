@@ -1,0 +1,63 @@
+---
+title: Contributing
+description: Set up the workspace, run the checks and open a pull request.
+sidebar:
+  order: 2
+---
+
+Bug reports, fixes and documentation improvements are welcome. Report a bug with the [issue templates](https://github.com/nhonn/nitro-ui-godot/issues/new/choose).
+
+## Set up
+
+You need [Bun](https://bun.sh) 1.5 or newer. iOS work needs Xcode 27; Android work needs the Android SDK and NDK that NitroUI requires.
+
+```sh
+bun install # links the workspace, generates bindings and prepares the example
+```
+
+| Path                                                 | Contents                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------- |
+| `packages/nitro-ui-godot/src`                     | The TypeScript API and the `Godot.nitro.ts` Nitro spec. |
+| `packages/nitro-ui-godot/ios`                     | The Swift implementation.                                     |
+| `packages/nitro-ui-godot/android/src/main/java/…` | The Kotlin implementation.                                    |
+| `example`                                            | A NitroUI app that calls the API, and the native tests.       |
+| `website`                                            | This documentation site.                                      |
+
+After changing `Godot.nitro.ts` or a type it imports, regenerate the bindings with `bun run specs`. Never edit `nitrogen/generated`.
+
+## Checks
+
+CI runs these on every pull request. Run them before you push:
+
+```sh
+bun run lint
+bun run format:check # `bun run format` fixes formatting
+bun run typecheck
+bun run test
+```
+
+`bun run test` runs the TypeScript unit tests. Native behaviour is covered by harness tests in `example/__tests__`, which run inside the example app:
+
+```sh
+bun run test:ios --device "<simulator name or UDID>"
+bun run test:android --device <adb-serial>
+```
+
+Name tests that only apply to one platform `*.ios.harness.ts` or `*.android.harness.ts`.
+
+## Documentation site
+
+```sh
+cd website
+bun install
+bun run dev   # dev server with hot reload
+bun run build # static site in website/dist
+```
+
+## Pull requests
+
+- Keep the Swift and Kotlin implementations in step.
+- Add an entry under `## [Unreleased]` in `packages/nitro-ui-godot/CHANGELOG.md` for user-visible changes.
+- Add or update harness tests for native behaviour.
+
+See [CONTRIBUTING.md](https://github.com/nhonn/nitro-ui-godot/blob/master/CONTRIBUTING.md) for the release process.

@@ -1,0 +1,26 @@
+---
+title: Godot
+description: API reference for the Godot HybridObject.
+---
+
+```ts
+import { Godot } from 'nitro-ui-godot'
+```
+
+A `HybridObject` with Swift and Kotlin implementations. Every method is static.
+
+## `add` {#add}
+
+```ts
+static add(a: number, b: number): number
+```
+
+Returns `a + b`, computed synchronously on the JavaScript thread.
+
+## `greet` {#greet}
+
+```ts
+static greet(name: string): Promise<string>
+```
+
+Resolves with a greeting for `name`, computed off the JavaScript thread.

@@ -1,0 +1,26 @@
+---
+import { buttonTertiary } from "./buttons";
+---
+
+<section class="pt-16 md:pt-20">
+  <div class="landing-promo relative isolate flex flex-col items-start gap-8 overflow-hidden rounded-[32px] px-7 py-10 text-white md:flex-row md:items-center md:justify-between md:p-16">
+    <div>
+      <h2 class="m-0 text-[30px] font-semibold leading-[1.2] tracking-[-0.5px] text-white md:text-[40px] md:tracking-[-1px]">Add it to your app.</h2>
+      <p class="mt-3 mb-0 text-base font-medium leading-normal text-white/88 md:text-lg">
+        Install the package, run nitro-ui prepare, and call it.
+      </p>
+    </div>
+    <a href="/getting-started/installation" class={buttonTertiary}>Install</a>
+  </div>
+</section>
+
+<style>
+  .landing-promo { background: #ff5530; }
+  .landing-promo::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: radial-gradient(circle at 100% 0%, rgba(255, 196, 120, 0.7), transparent 50%);
+  }
+</style>

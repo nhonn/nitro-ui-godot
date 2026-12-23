@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Creates the GitHub Release.
+      contents: write
+      # npm trusted publishing (OIDC): no NPM_TOKEN secret, provenance is attached automatically.
+      id-token: write
+    env:
+      PACKAGE_DIR: packages/nitro-ui-godot
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      # Trusted publishing needs npm >= 11.5.1 and Node >= 22.14; Node 26 ships a recent enough npm.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Check that the tag matches the package version
+        run: |
+          version=$(node -p "require('./$PACKAGE_DIR/package.json').version")
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package version v${version}"
+            exit 1
+          fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+
+      # Also generates the bindings through the postinstall scripts.
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun run typecheck
+      - run: bun run test
+
+      - name: Publish
+        working-directory: ${{ env.PACKAGE_DIR }}
+        run: |
+          # Prerelease versions (1.2.0-beta.1) go to the "next" dist-tag instead of "latest".
+          tag=latest
+          case "$VERSION" in *-*) tag=next ;; esac
+          npm publish --provenance --access public --tag "$tag"
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The CHANGELOG section for this version, without its heading.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found && /^\[[^]]+\]: / { exit }
+            found { print }
+          ' "$PACKAGE_DIR/CHANGELOG.md" > release-notes.md
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag "${prerelease[@]}"
+
+  # Mirrors the npm release to GitHub Packages so it shows in the repository's Packages sidebar.
+  # GitHub's npm registry only takes scoped names, so the mirror is @nhonn/nitro-ui-godot.
+  # A separate job: if it fails, rerun it alone without touching the npm release.
+  publish-github-packages:
+    name: Publish to GitHub Packages
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PACKAGE_DIR: packages/nitro-ui-godot
+      SCOPED_NAME: '@nhonn/nitro-ui-godot'
+    steps:
+      - uses: actions/checkout@v7
+      # The tarball holds only tracked files (src, ios, android, ...): no install or codegen needed.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@nhonn'
+          package-manager-cache: false
+
+      - name: Publish
+        working-directory: ${{ env.PACKAGE_DIR }}
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag=latest
+          case "$version" in *-*) tag=next ;; esac
+          npm pkg set name="$SCOPED_NAME"
+          npm publish --registry https://npm.pkg.github.com --tag "$tag"

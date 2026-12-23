@@ -1,0 +1,18 @@
+[fmt]
+printWidth = 100
+semi = false
+singleQuote = true
+# The docs site follows the Nimbus starter's style, so upstream updates apply cleanly.
+ignorePatterns = ["website/**"]
+
+[lint]
+maxWarnings = 0
+ignorePatterns = ["**/nitrogen/generated/**", "**/.nitro/**", "**/.build/**", "website/**"]
+
+[lint.categories]
+correctness = "error"
+suspicious = "error"
+
+[lint.rules]
+"no-unused-vars" = "off"
+"react/react-in-jsx-scope" = "off"

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Same checks as CI. `bun install` points git at this folder (core.hooksPath).
+set -e
+bun run format:check
+bun run lint
+bun run typecheck

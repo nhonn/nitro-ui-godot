@@ -1,0 +1,50 @@
+---
+title: Overview
+description: Godot Engine for NitroUI apps, a Nitro 1.0 module with Swift and Kotlin implementations behind one typed TypeScript API.
+sidebar:
+  order: 0
+---
+
+
+[Godot Engine](https://godotengine.org) for [NitroUI](https://nitro-ui.com) apps.
+
+> **Status:** early development. The API is still the sample `add` and `greet` methods; the Godot Engine integration is not implemented yet.
+
+The package is a Nitro 1.0 module (`nitro-core`) with Swift and Kotlin implementations behind one typed TypeScript API.
+
+```sh
+bun add nitro-ui-godot
+```
+
+<CardGrid>
+  <Card title="Synchronous calls" icon="ph:lightning" href="/api/nitro-ui-godot#add">
+    `add()` returns on the JavaScript thread, with no bridge round trip.
+  </Card>
+  <Card title="Async calls" icon="ph:arrows-clockwise" href="/api/nitro-ui-godot#greet">
+    `greet()` resolves a Promise computed off the JavaScript thread.
+  </Card>
+  <Card title="Zero linking" icon="ph:link" href="/getting-started/installation">
+    `bun run nitro-ui prepare` finds the module and links it on both platforms.
+  </Card>
+  <Card title="Native tests" icon="ph:shield-check" href="/resources/example-app">
+    Harness tests run inside the example app on a simulator and an emulator.
+  </Card>
+</CardGrid>
+
+## What you get
+
+| Capability       | What it does                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------ |
+| Synchronous call | `Godot.add(a, b)` returns on the JavaScript thread, with no bridge round trip. |
+| Async call       | `Godot.greet(name)` resolves a `Promise` computed off the JavaScript thread.   |
+| Native code      | Swift on iOS, Kotlin on Android, bound by Nitrogen from one `HybridObject` spec.     |
+
+## Requirements
+
+- `nitro-ui-renderer` 0.6.1 or newer, the package's peer dependency.
+- `nitro-core` `1.0.0-alpha.nightly.137.gd4793c40b8b8`, the nightly NitroUI 0.6.1 and 0.7.0 pin.
+
+## Next steps
+
+1. [Install the package](/getting-started/installation).
+2. Follow the [quick start](/getting-started/quick-start) to call it from your app.

@@ -1,0 +1,27 @@
+{
+  "name": "nitro-ui-godot",
+  "packageManager": "bun@1.5.0",
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "example"
+  ],
+  "scripts": {
+    "postinstall": "git config core.hooksPath .githooks || true; bun run specs",
+    "specs": "bun run --cwd packages/nitro-ui-godot specs",
+    "typecheck": "bun run --cwd packages/nitro-ui-godot typecheck && bun run --cwd example typecheck",
+    "test": "cd packages/nitro-ui-godot && bun test --pass-with-no-tests",
+    "test:ios": "bun run --cwd example nitro-ui test --platform ios",
+    "test:android": "bun run --cwd example nitro-ui test --platform android",
+    "example": "bun run --cwd example",
+    "lint": "bun lint",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "typescript": "7.1.2"
+  }
+}

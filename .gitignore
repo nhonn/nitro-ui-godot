@@ -1,0 +1,40 @@
+node_modules/
+.DS_Store
+*.tsbuildinfo
+.build/
+.swiftpm/
+packages/*/nitrogen/generated/
+**/.agents/skills/
+**/.claude/skills/
+.claude/settings.local.json
+.codegraph/
+
+# Build output
+DerivedData/
+**/xcuserdata/
+**/.gradle/
+**/.kotlin/
+**/.cxx/
+packages/*/android/build/
+coverage/
+*.log
+
+# Editors
+.idea/
+*.iml
+
+# Secrets: env files, signing keys, provisioning, Firebase configs with real client IDs
+.env
+.env.*
+!.env.example
+local.properties
+*.jks
+*.keystore
+!example/android/app/debug.keystore
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+*.provisionprofile
+google-services.json
+GoogleService-Info.plist

@@ -1,0 +1,117 @@
+{
+  "skills": {
+    "api-design": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "ce545557ddc18c7e0f26dd2f2551465c413f8b441f9980a7ef01e59ae63fb4f2",
+      "ref": "main",
+      "skillPath": "skills/api-design/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "build-nitro-modules": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "2854c0e45d2a631804e87acda26d6d87dcfacb0c8a8c98fe70240de94333ac92",
+      "ref": "main",
+      "skillPath": "skills/build-nitro-modules/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "cpp": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "6ec23c4c6973080687b0834a1b194695482eb0081b25cd66529d37422f150c3e",
+      "ref": "main",
+      "skillPath": "skills/cpp/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "kotlin": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "5daa69290b663bb007f6c8d56698902410ab4cf86fddc14b08bdd8f95e252736",
+      "ref": "main",
+      "skillPath": "skills/kotlin/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "nitro-fetch": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "c2b26fff6a6c3ef094396240964f643a203d4ba6882f8e5f571c45a3ccc17337",
+      "ref": "main",
+      "skillPath": "skills/react-native-nitro-fetch/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "nitro-ui-nitrogen": {
+      "commit": "15814d51d0523d048c60fecd8cab38c50f52aba5",
+      "computedHash": "e9d315699ac115471d781372ed2eb958e978f49685cc641b5c28d73cf2489f54",
+      "ref": "main",
+      "skillPath": ".agents/skills/nitro-ui-nitrogen/SKILL.md",
+      "source": "margelo/nitro-ui",
+      "sourceType": "github"
+    },
+    "nitro-ui-renderer-ownership": {
+      "commit": "15814d51d0523d048c60fecd8cab38c50f52aba5",
+      "computedHash": "c9538c6e691a6a3bd4a3ff741ce754b4e6a513023bccf97e9e1af50b89429375",
+      "ref": "main",
+      "skillPath": ".agents/skills/nitro-ui-renderer-ownership/SKILL.md",
+      "source": "margelo/nitro-ui",
+      "sourceType": "github"
+    },
+    "nitro-ui-swift-cxx": {
+      "commit": "15814d51d0523d048c60fecd8cab38c50f52aba5",
+      "computedHash": "fcb511cd9a7f6148eeee9cd2b7574c6a3a61857317a710602bb2928c572ade2f",
+      "ref": "main",
+      "skillPath": ".agents/skills/nitro-ui-swift-cxx/SKILL.md",
+      "source": "margelo/nitro-ui",
+      "sourceType": "github"
+    },
+    "nitro-ui-typescript": {
+      "commit": "15814d51d0523d048c60fecd8cab38c50f52aba5",
+      "computedHash": "7cc954331df73daabadb86501b3ec727ca26d5c6c9ccb73298ed80a3da1fc092",
+      "ref": "main",
+      "skillPath": ".agents/skills/nitro-ui-typescript/SKILL.md",
+      "source": "margelo/nitro-ui",
+      "sourceType": "github"
+    },
+    "react-native-mmkv": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "2c4aa70d398128b901d7a98bfbee3c2fb265f6df6b5ae8a2189845158eb85574",
+      "ref": "main",
+      "skillPath": "skills/react-native-mmkv/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "react-native-nitro-sqlite": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "dae044adbcffd8d18fb01b018648cb5a7085f4b0cbcbaf3b12e70c702f54f59d",
+      "ref": "main",
+      "skillPath": "skills/react-native-nitro-sqlite/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "react-native-vision-camera": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "04062fe8d2dfdb32f67bbed1e1fefb07492cf3e5b5c6d450e60ad5ecabc28edb",
+      "ref": "main",
+      "skillPath": "skills/react-native-vision-camera/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "react-native-vision-camera-realtime": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "4067ea2324f0b86e2dae157923cd66555dd600f7c90935093d1f84d3642b7bbb",
+      "ref": "main",
+      "skillPath": "skills/react-native-vision-camera-realtime/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "swift": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "64ed9c39f099ff4cb055dc1bb568d88b172d67f1a6135aaa2b1f677e392efc78",
+      "ref": "main",
+      "skillPath": "skills/swift/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

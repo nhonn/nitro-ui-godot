@@ -1,0 +1,107 @@
+---
+import { Code } from "@/components/ui/code";
+import SectionHeader from "./SectionHeader.astro";
+import { buttonSecondary } from "./buttons";
+
+const samples = [
+  {
+    id: "sync",
+    label: "Sync",
+    code: `import { Godot } from 'nitro-ui-godot'
+
+Godot.add(2, 3) // 5`,
+  },
+  {
+    id: "async",
+    label: "Async",
+    code: `import { Godot } from 'nitro-ui-godot'
+
+const greeting = await Godot.greet('Ada') // 'Hi, Ada!'`,
+  },
+];
+---
+
+<section class="pt-16 md:pt-20">
+  <div class="grid grid-cols-1 items-center gap-8 rounded-2xl bg-muted p-5 md:p-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-12 lg:p-12">
+    <div>
+      <SectionHeader
+        flush
+        title="Call native code from TypeScript"
+        subtitle="Import the HybridObject and call it. Nitrogen generates the bindings."
+      />
+      <a href="/api/nitro-ui-godot" class:list={[buttonSecondary, "mt-8"]}>Read the API</a>
+    </div>
+    <div data-landing-showcase class="landing-showcase min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+      <div role="tablist" aria-label="Code samples" class="flex border-b border-border px-2">
+        {samples.map((sample, index) => (
+          <button
+            type="button"
+            role="tab"
+            id={`landing-tab-${sample.id}`}
+            aria-controls={`landing-panel-${sample.id}`}
+            aria-selected={index === 0 ? "true" : "false"}
+            tabindex={index === 0 ? 0 : -1}
+            class="-mb-px cursor-pointer border-0 border-b-2 border-solid border-transparent bg-transparent px-3 pt-3.5 pb-3 font-[inherit] text-sm leading-[1.4] font-semibold text-muted-foreground transition-colors hover:text-heading aria-selected:border-primary aria-selected:text-heading md:px-5 md:pt-4 md:pb-3.5"
+          >
+            {sample.label}
+          </button>
+        ))}
+      </div>
+      {samples.map((sample, index) => (
+        <div role="tabpanel" id={`landing-panel-${sample.id}`} aria-labelledby={`landing-tab-${sample.id}`} hidden={index !== 0}>
+          <Code code={sample.code} lang="ts" />
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<style>
+  /* The code sits flush in the card: no second border, radius or margin. */
+  .landing-showcase :global(.nb-code-figure),
+  .landing-showcase :global(pre.astro-code) {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background-color: var(--nb-card);
+  }
+  /* The tabs already name the sample; no language badge. */
+  .landing-showcase :global(.nb-code-figure[data-nb-lang])::before {
+    display: none;
+  }
+  .landing-showcase :global(pre.astro-code) {
+    padding: 1.25rem;
+    font-size: 13px;
+  }
+</style>
+
+<script>
+  function bind() {
+    for (const root of document.querySelectorAll<HTMLElement>("[data-landing-showcase]")) {
+      if (root.dataset.bound) continue;
+      root.dataset.bound = "true";
+      const tabs = [...root.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+      const select = (tab: HTMLButtonElement) => {
+        for (const other of tabs) {
+          const selected = other === tab;
+          other.setAttribute("aria-selected", String(selected));
+          other.tabIndex = selected ? 0 : -1;
+          const panel = document.getElementById(other.getAttribute("aria-controls") ?? "");
+          if (panel) panel.hidden = !selected;
+        }
+      };
+      tabs.forEach((tab, index) => {
+        tab.addEventListener("click", () => select(tab));
+        tab.addEventListener("keydown", (event) => {
+          const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+          if (!step) return;
+          const next = tabs[(index + step + tabs.length) % tabs.length];
+          select(next);
+          next.focus();
+        });
+      });
+    }
+  }
+  bind();
+  document.addEventListener("astro:page-load", bind);
+</script>

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["nitrouigodot"],
+  "apple": {
+    "moduleName": "NitroUiGodot"
+  },
+  "android": {
+    "namespace": ["nitrouigodot"],
+    "cxxLibName": "NitroUiGodot"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

@@ -1,0 +1,19 @@
+---
+title: Quick start
+description: Call nitro-ui-godot from a NitroUI app.
+sidebar:
+  order: 2
+---
+
+```ts
+import { Godot } from 'nitro-ui-godot'
+
+Godot.add(2, 3) // 5
+await Godot.greet('Ada') // 'Hi, Ada!'
+```
+
+`add` runs synchronously on the JavaScript thread. `greet` returns a `Promise` that the native side resolves off the JavaScript thread.
+
+## Next
+
+See the [API reference](/api/nitro-ui-godot) for every method.
