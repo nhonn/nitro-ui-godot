@@ -9,8 +9,8 @@
   },
   "patches": {
     "dir": "patches/4.8-stable",
-    "count": 31,
-    "tree": "bea6ccc6a0ae09e4e5b1d57693f03940e0b9591f",
+    "count": 32,
+    "tree": "c72ae61d895801993448e250debf664fd5a0f038",
     "source": {
       "url": "https://github.com/migeran/godot.git",
       "branch": "migeran_libgodot_master",

@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nitro-ui-godot <noreply@localhost>
+Date: Wed, 23 Dec 2026 17:02:12 +0700
+Subject: [PATCH] LibGodot: Flip OpenGL frames on iOS surfaces
+
+The embedded display server told the compatibility renderer never to flip a
+frame when it copies it to the window. A CAEAGLLayer shows its renderbuffer
+with the first row at the bottom, as every OpenGL framebuffer, so everything
+was drawn upside down on iOS.
+
+The GL manager now says whether its windows need the flip. Only the iOS one
+does: the others keep the behaviour they had.
+---
+ drivers/apple/rendering_native_surface_apple.mm | 4 ++++
+ servers/display/display_server_embedded.cpp     | 5 +++++
+ servers/rendering/gl_manager.h                  | 2 ++
+ 3 files changed, 11 insertions(+)
+
+diff --git a/drivers/apple/rendering_native_surface_apple.mm b/drivers/apple/rendering_native_surface_apple.mm
+index 20d482983ed16e4d0971a2b62db70668cb57243d..b3f5b8a82d8bed22c19a4bb65bfaf22358486604 100644
+--- a/drivers/apple/rendering_native_surface_apple.mm
++++ b/drivers/apple/rendering_native_surface_apple.mm
+@@ -141,6 +141,10 @@ public:
+ 
+ 	virtual int window_get_render_target(DisplayServerEnums::WindowID p_window_id) const override;
+ 	virtual int window_get_color_texture(DisplayServerEnums::WindowID p_id) const override { return 0; }
++#if defined(IOS_ENABLED)
++	// The renderbuffer of a CAEAGLLayer is shown with its first row at the bottom.
++	virtual bool is_rendering_flipped() const override { return true; }
++#endif
+ 
+ 	virtual ~GLManagerApple() {
+ 		deinitialize();
+diff --git a/servers/display/display_server_embedded.cpp b/servers/display/display_server_embedded.cpp
+index 9930aa59eaab983763bd13d2a2e59566518ec96b..1a034b543b9a4a085b4da5d69a9a5a77f09430cb 100644
+--- a/servers/display/display_server_embedded.cpp
++++ b/servers/display/display_server_embedded.cpp
+@@ -790,6 +790,11 @@ uint64_t DisplayServerEmbedded::get_native_window_id(DisplayServerEnums::WindowI
+ }
+ 
+ bool DisplayServerEmbedded::is_rendering_flipped() const {
++#if defined(GLES3_ENABLED)
++	if (gl_manager) {
++		return gl_manager->is_rendering_flipped();
++	}
++#endif
+ 	return false;
+ }
+ 
+diff --git a/servers/rendering/gl_manager.h b/servers/rendering/gl_manager.h
+index e33b367b7a140b782a6c3a7725ec51b604bd98bb..4fc7324b8990d213914b25722dcc4ad9df4265a7 100644
+--- a/servers/rendering/gl_manager.h
++++ b/servers/rendering/gl_manager.h
+@@ -48,6 +48,8 @@ public:
+ 	virtual Size2i window_get_size(DisplayServerEnums::WindowID p_window_id) const = 0;
+ 	virtual int window_get_render_target(DisplayServerEnums::WindowID p_window_id) const = 0;
+ 	virtual int window_get_color_texture(DisplayServerEnums::WindowID p_id) const = 0;
++	// Whether a frame has to be flipped vertically when it is copied to the window's framebuffer.
++	virtual bool is_rendering_flipped() const { return false; }
+ 	virtual void release_current() = 0;
+ 	virtual void swap_buffers() = 0;
+ 
