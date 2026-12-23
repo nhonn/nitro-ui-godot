@@ -1,16 +1,82 @@
 ---
 title: Installation
-description: Add nitro-ui-godot to a NitroUI app.
+description: Add nitro-ui-godot, the Godot engine and a Godot project to a NitroUI app.
 sidebar:
   order: 1
 ---
+
+<Steps>
+<Step title="Add the package">
 
 ```sh
 bun add nitro-ui-godot
 bun run nitro-ui prepare
 ```
 
-The NitroUI CLI finds the package through its `nitro.json`, generates its bindings with the app's Nitrogen, and links its Swift package into the iOS build and its Kotlin sources and Gradle dependencies into the Android runtime library. There is nothing to link by hand.
+The NitroUI CLI finds the package through its `nitro.json`, generates its bindings, and links its Swift package and Kotlin sources. There is nothing to link by hand.
+
+There is no npm release yet. Until then, work from a clone of the [repository](https://github.com/nhonn/nitro-ui-godot).
+
+</Step>
+<Step title="Get the engine">
+
+The Godot libraries are too large for npm. The native builds use the ones in the package's `vendor/` directory if you [built them](/resources/building-godot). Otherwise they download the release pinned in the package's `godot.json` and verify its checksum.
+
+That release isn't published yet, so native builds fail without a local engine. Build it once with the scripts in `godot/scripts/`.
+
+</Step>
+<Step title="Export your Godot project">
+
+Export a pack with the Godot 4.8 editor, using one of your project's export presets:
+
+```sh
+godot --headless --path my-game --export-pack "Android" game.pck
+```
+
+A `.pck` or `.zip` works on both platforms. Android can't run a plain project directory.
+
+</Step>
+<Step title="Ship the project with your app">
+
+<Tabs syncKey="platform">
+<TabItem label="iOS">
+
+Add `game.pck` to the app target in Xcode, so it is listed under **Copy Bundle Resources**.
+
+</TabItem>
+<TabItem label="Android">
+
+Put `game.pck` into `android/app/src/main/assets/`, and keep it uncompressed so Godot can seek in it quickly:
+
+```kotlin title="android/app/build.gradle.kts"
+android {
+  androidResources {
+    noCompress += "pck"
+  }
+}
+```
+
+</TabItem>
+</Tabs>
+
+[`resolveBundledPath('game.pck')`](/api/engine-lifecycle#paths-and-packs) then finds it on both platforms.
+
+</Step>
+</Steps>
+
+## Duplicate `libc++_shared.so` on Android
+
+Godot ships the C++ runtime, and so do other native libraries. If the build reports a duplicate `libc++_shared.so`, keep the first one:
+
+```kotlin title="android/app/build.gradle.kts"
+android {
+  packaging {
+    jniLibs {
+      pickFirsts += "**/libc++_shared.so"
+    }
+  }
+}
+```
 
 ## Match the `nitro-core` version
 
@@ -29,9 +95,16 @@ The NitroUI CLI requires every module to resolve the same `nitro-core` as the SD
 
 Run `bun install` and `bun run nitro-ui prepare` again after adding the overrides.
 
-## Peer dependency
+## Check the installation
 
-`nitro-ui-renderer` 0.6.1 or newer. NitroUI apps already depend on it.
+`getPlatformCapabilities` works before the engine starts. An empty list of renderers means that the app was built without the Godot library.
+
+```ts
+import { GodotEngine } from 'nitro-ui-godot'
+
+console.log(GodotEngine.getVersion().displayName)
+console.log(GodotEngine.getPlatformCapabilities().availableRenderers)
+```
 
 ## Next
 

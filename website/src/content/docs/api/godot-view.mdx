@@ -1,0 +1,139 @@
+---
+title: GodotView
+description: Show a Godot window in a NitroUI layout, handle its events and decide who gets touches.
+sidebar:
+  order: 1
+---
+
+```tsx
+import { GodotView } from 'nitro-ui-godot'
+
+export function Game() {
+  return <GodotView layout={{ flex: 1 }} onReady={() => console.log('First frame')} />
+}
+```
+
+A view shows one window of the running engine. Its children are laid out on top of the game.
+
+You can mount it before or after the engine starts: it shows the window once both exist. Unmounting it neither stops nor pauses the engine. The view never starts the engine either, so use [`useGodotEngine`](/api/engine-lifecycle#start-from-a-component) or `GodotEngine.start`.
+
+## Props
+
+`GodotView` accepts every shared NitroUI view prop, such as `layout`, and:
+
+| Prop | Type | Default | |
+| --- | --- | --- | --- |
+| `windowName` | `string` | The main window | The [window](#several-windows) to show. |
+| `paused` | `boolean` | `false` | Stops drawing in this view while the game keeps running. |
+| `transparent` | `boolean` | `false` | Shows the content [behind the view](#transparent-background). |
+| `maxFps` | `number` | The engine's rate | The most frames per second this view draws. |
+| `contentScaleFactor` | `number` | The screen's scale | Pixels rendered per point. Lower values render faster. |
+| `touchEnabled` | `boolean` | `true` | Sends touches on this view to Godot. |
+| `keyboardEnabled` | `boolean` | `true` | Sends the keyboard to Godot while the view is focused. |
+| `gesturePolicy` | `GodotGesturePolicy` | `'godot-first'` | [Who gets a touch](#touches-and-gestures) that a gesture recognizer also wants. |
+
+## Events
+
+| Prop | Called |
+| --- | --- |
+| `onReady()` | Once the first frame is visible, and again after a lost surface is restored. |
+| `onResize(size)` | When the rendering surface changes size. `size` has `width` and `height` in pixels, and `scale`. |
+| `onSurfaceLost()` | When the system takes the surface away, for example in the background. |
+| `onFrameStats(stats)` | About once per second while the view draws. See [Frame stats](/api/performance#frame-stats). |
+| `onError(error)` | When the view can't show its window. |
+
+Events run on the main thread, and never while the view is being mounted or a prop is being set. Errors in scripts and shaders don't arrive at the view: observe them with [`godot.onError`](/api/engine-lifecycle#logs-and-errors).
+
+## Ref
+
+```tsx
+import { useRef } from 'react'
+import { GodotView, type GodotViewRef } from 'nitro-ui-godot'
+
+export function Game({ onPhoto }: { onPhoto: (png: ArrayBuffer) => void }) {
+  const view = useRef<GodotViewRef>(null)
+
+  async function takePhoto() {
+    const png = await view.current?.captureFrame()
+    if (png !== undefined) onPhoto(png)
+  }
+
+  return <GodotView ref={view} layout={{ flex: 1 }} onReady={() => void takePhoto()} />
+}
+```
+
+| Method | |
+| --- | --- |
+| `focus(): boolean` | Shows the software keyboard and sends keyboard input to this view's window. Returns `false` if the view can't take focus. |
+| `blur(): boolean` | Stops sending keyboard input. Returns whether the view is no longer focused. |
+| `captureFrame(): Promise<ArrayBuffer>` | Encodes the next frame the view draws as a PNG. |
+
+`captureFrame` waits for the next drawn frame, so it doesn't resolve while the view or the engine is paused. It rejects if the view has no surface, or loses it before the frame.
+
+## Touches and gestures
+
+`gesturePolicy` decides what happens when a NitroUI gesture recognizer, such as a surrounding scroll view, wants the same touch as the game:
+
+| Policy | |
+| --- | --- |
+| `godot-first` | Godot gets every touch, and recognizers of surrounding views wait for it to end. |
+| `ui-first` | Godot's touch is cancelled once a recognizer claims it. |
+| `simultaneous` | Both get every touch. |
+
+A touch on a child with its own gestures, such as a button, doesn't reach Godot. On Android, a touch on any other child doesn't either, so keep overlays no larger than they need to be.
+
+Use `ui-first` for a preview in a scrolling list, and `touchEnabled={false}` for a purely decorative scene.
+
+To send input without a finger, for example from a NitroUI button, use [`dispatchAction`](/api/engine-lifecycle#input).
+
+## Pause one view or the game
+
+- `paused` on a view stops only its drawing. Scripts and physics keep running.
+- [`pause()`](/api/engine-lifecycle#pause-and-resume) on the engine stops frames, rendering and audio for all views.
+
+## Transparent background
+
+The engine must allow transparency when it starts. After that, each view decides:
+
+```tsx
+import { GodotView, resolveBundledPath, useGodotEngine } from 'nitro-ui-godot'
+
+export function Overlay() {
+  useGodotEngine({ projectPath: resolveBundledPath('game.pck'), transparentBackground: true })
+  return <GodotView layout={{ flex: 1 }} transparent />
+}
+```
+
+On Android, changing `transparent` on a mounted view replaces its surface, so `onReady` is called again.
+
+Whatever your scene draws still covers the content behind it, so remove full-screen backgrounds from the scene.
+
+## Several windows
+
+A window appears in one view at a time. If a second view asks for the same window, it takes the window over, and the first view becomes empty and calls `onError`.
+
+To show different content in two views, create another window and add nodes to it:
+
+```tsx
+import { useEffect } from 'react'
+import { GodotView, wrapGodotObject, type Godot, type GodotInstance } from 'nitro-ui-godot'
+
+export function Minimap({ godot }: { godot: GodotInstance }) {
+  useEffect(() => {
+    godot.createEmbeddedWindow('minimap')
+    const root = godot.getRoot()
+    const scene = godot.loadResource('res://minimap.tscn')
+    if (root !== undefined && scene !== undefined) {
+      const map = wrapGodotObject<Godot.PackedScene>(scene).instantiate()
+      wrapGodotObject(root, 'Window').getNode('minimap')?.addChild(map)
+    }
+    return () => {
+      if (godot.isStarted) godot.destroyEmbeddedWindow('minimap')
+    }
+  }, [godot])
+
+  return <GodotView windowName="minimap" layout={{ width: 160, height: 160 }} />
+}
+```
+
+The window is a child of the scene tree's root, with the name you gave it. `destroyEmbeddedWindow` frees it together with its nodes. `listWindows()` returns every name, starting with `main`.

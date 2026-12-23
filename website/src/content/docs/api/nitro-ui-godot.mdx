@@ -1,26 +1,79 @@
 ---
-title: Godot
-description: API reference for the Godot HybridObject.
+title: API overview
+description: Every export of nitro-ui-godot, by topic.
+sidebar:
+  order: 0
 ---
 
 ```ts
-import { Godot } from 'nitro-ui-godot'
+import { GodotEngine, GodotView, useGodotEngine } from 'nitro-ui-godot'
 ```
 
-A `HybridObject` with Swift and Kotlin implementations. Every method is static.
+Importing the package doesn't start the engine. Calls are synchronous, run on the main thread, and throw an `Error` if they fail, unless their page says otherwise.
 
-## `add` {#add}
+## Classes {#classes}
 
-```ts
-static add(a: number, b: number): number
-```
+| Export | |
+| --- | --- |
+| [`GodotEngine`](/api/engine-lifecycle) | Starts and stops the engine. Its methods are static. |
+| [`GodotInstance`](/api/engine-lifecycle#the-instance) | The running engine: frames, scenes, input, events and windows. |
+| [`GodotObject`](/api/objects-and-signals#raw-objects) | An unwrapped reference to a node, resource or singleton. |
 
-Returns `a + b`, computed synchronously on the JavaScript thread.
+## Component {#component}
 
-## `greet` {#greet}
+| Export | |
+| --- | --- |
+| [`GodotView`](/api/godot-view) | Shows a window of the running engine. Its `ref` is a `GodotViewRef`. |
 
-```ts
-static greet(name: string): Promise<string>
-```
+## Hooks {#hooks}
 
-Resolves with a greeting for `name`, computed off the JavaScript thread.
+| Export | |
+| --- | --- |
+| [`useGodotEngine(options)`](/api/engine-lifecycle#start-from-a-component) | Starts the engine and returns its state and controls. |
+| [`useGodotSignal(object, name, handler)`](/api/objects-and-signals#signals) | Observes a signal while the component is mounted. |
+| [`useGodotSingleton(instance, name)`](/api/objects-and-signals#singletons-and-autoloads) | Returns a typed engine singleton such as `Input`. |
+| [`useGodotFrameStats(instance, intervalMs?)`](/api/performance#frame-stats) | Renders again with new frame stats on an interval. |
+
+## Objects {#objects}
+
+| Export | |
+| --- | --- |
+| [`wrapGodotObject(object, className?)`](/api/objects-and-signals#wrap-an-object) | Returns a proxy with camelCase members. |
+| [`getGodotSingleton(instance, name)`](/api/objects-and-signals#singletons-and-autoloads) | Returns a typed proxy of an engine singleton. |
+| [`wrapGodotClass(instance, className)`](/api/objects-and-signals#static-methods) | Returns the static methods of a class. |
+| `wrapGodotValue(value)`, `unwrapGodotValue(value)` | Convert between raw objects and proxies inside a value. |
+| `isGodotNodeProxy(value)`, `isGodotObject(value)` | Tell proxies and raw objects apart. |
+| [`Godot`](/api/type-generation) | Generated types and enums, such as `Godot.Node2D` and `Godot.Key`. |
+
+## Values {#values}
+
+See [Values](/api/objects-and-signals#values) for how each Godot type is represented.
+
+| Export | Creates |
+| --- | --- |
+| `vec2`, `vec3`, `vec4`, `vec2i`, `vec3i`, `vec4i` | Vectors |
+| `color`, `rect2`, `rect2i`, `aabb`, `plane` | Colors, rectangles, boxes and planes |
+| `quat`, `basis`, `transform2D`, `transform3D`, `projection` | Rotations and transforms |
+| `stringName`, `nodePath`, `callable`, `signal`, `dictionary` | Values that need an exact Godot type |
+| `packedByteArray`, `packedInt32Array`, `packedInt64Array`, `packedFloat32Array`, `packedFloat64Array`, `packedStringArray`, `packedVector2Array`, `packedVector3Array`, `packedVector4Array`, `packedColorArray` | [Packed arrays](/api/performance#packed-arrays) |
+
+These type guards tell values apart. A guard covers the integer variant too: `isVec2` accepts a `Vector2` and a `Vector2i`.
+
+- **Structs:** `isVec2`, `isVec3`, `isVec4`, `isColor`, `isRect2`, `isAABB`, `isPlane`, `isQuat`, `isBasis`, `isTransform2D`, `isTransform3D`, `isProjection`
+- **References:** `isStringName`, `isNodePath`, `isRID`, `isCallable`, `isSignal`
+- **Collections:** `isDictionary`, `isEntryDictionary`, `isPackedByteArray`, `isPackedArray`, `isPackedStringArray`
+
+`getVariantTag(value)` returns the `$type` of a tagged value.
+
+## Paths {#paths}
+
+| Export | Returns |
+| --- | --- |
+| [`resolveBundledPath(path)`](/api/engine-lifecycle#paths-and-packs) | The `bundle://` path of a file shipped with the app. |
+| `resourcePath(path)` | A `res://` path. |
+| `userPath(path)` | A `user://` path. |
+| `isBundledPath(path)`, `isGodotPath(path)`, `isPackFile(path)` | Which kind of path it is. |
+
+## Types {#types}
+
+The package also exports the types of its options, events and values, such as `GodotEngineOptions`, `GodotFrameStats`, `GodotTouchEvent`, `GodotValue` and `GodotVector2`. Your editor shows their documentation.

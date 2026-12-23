@@ -11,7 +11,7 @@ const nimbusConfig = defineNimbusConfig({
   site: "https://nitro-ui-godot.otterspark.xyz",
   title: "nitro-ui-godot",
   description:
-    "Godot Engine for NitroUI apps, built with Nitro 1.0 in Swift and Kotlin.",
+    "Godot Engine 4.8 for NitroUI apps on iOS and Android, with a native view and a typed, synchronous bridge.",
   locale: "en",
   github: repo,
   editPattern: `${repo}/edit/master/website/{path}`,

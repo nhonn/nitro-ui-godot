@@ -1,19 +1,101 @@
 ---
 title: Quick start
-description: Call nitro-ui-godot from a NitroUI app.
+description: Show a Godot project in a NitroUI app, read its nodes and react to its signals.
 sidebar:
   order: 2
 ---
 
-```ts
-import { Godot } from 'nitro-ui-godot'
+This page assumes that `game.pck` [ships with your app](/getting-started/installation).
 
-Godot.add(2, 3) // 5
-await Godot.greet('Ada') // 'Hi, Ada!'
+## Show the project
+
+`useGodotEngine` starts the engine when the component mounts. `<GodotView />` shows its main window, and its children are laid out on top of the game.
+
+```tsx
+import { GodotView, resolveBundledPath, useGodotEngine } from 'nitro-ui-godot'
+import { Text } from 'nitro-ui-renderer'
+
+export function Game() {
+  const { error } = useGodotEngine({ projectPath: resolveBundledPath('game.pck') })
+
+  if (error !== undefined) return <Text>{error.message}</Text>
+  return (
+    <GodotView layout={{ flex: 1 }} onError={(viewError) => console.error(viewError)}>
+      <Text>Drawn by NitroUI</Text>
+    </GodotView>
+  )
+}
 ```
 
-`add` runs synchronously on the JavaScript thread. `greet` returns a `Promise` that the native side resolves off the JavaScript thread.
+Starting blocks the main thread while the project loads. Pass `autoStart: false` and call the returned `start()` to choose the moment yourself.
+
+## Talk to a node
+
+Say the main scene is a node named `Main` with a `Player` child, and this script:
+
+```gdscript title="player.gd"
+extends CharacterBody2D
+
+signal health_changed(health: int)
+
+var health := 100
+
+func take_damage(amount: int) -> void:
+	health -= amount
+	health_changed.emit(health)
+```
+
+Describe the script's members with an interface, then wrap the node. Names are camelCase in TypeScript:
+
+```ts
+import {
+  vec2,
+  wrapGodotObject,
+  type Godot,
+  type GodotInstance,
+} from 'nitro-ui-godot'
+
+interface Player extends Godot.CharacterBody2D {
+  health: number
+  takeDamage(amount: number): void
+}
+
+export function findPlayer(godot: GodotInstance): Player | undefined {
+  const root = godot.getRoot()
+  if (root === undefined) return undefined
+  const node = wrapGodotObject(root, 'Window').getNodeOrNull('Main/Player')
+  return node === null ? undefined : wrapGodotObject<Player>(node)
+}
+
+export function respawn(player: Player) {
+  player.position = vec2(120, 40)
+  player.velocity = vec2(0, 0)
+}
+```
+
+## React to a signal
+
+`useGodotSignal` observes a signal until the component unmounts:
+
+```tsx
+import { useMemo, useState } from 'react'
+import { useGodotSignal, type GodotInstance } from 'nitro-ui-godot'
+import { Text } from 'nitro-ui-renderer'
+import { findPlayer } from './player'
+
+export function HealthLabel({ godot }: { godot: GodotInstance }) {
+  const player = useMemo(() => findPlayer(godot), [godot])
+  const [health, setHealth] = useState(() => player?.health ?? 0)
+  useGodotSignal(player, 'health_changed', (value) => setHealth(Number(value)))
+
+  return <Text>{`Health: ${health}`}</Text>
+}
+```
+
+Pass it the `instance` that `useGodotEngine` returns, once it is defined. Keep the `useMemo`: looking a node up again returns a new reference, which would connect the signal again on every render.
 
 ## Next
 
-See the [API reference](/api/nitro-ui-godot) for every method.
+- Lay out, pause and capture the view: [GodotView](/api/godot-view).
+- Pause, stop or restart the engine: [Engine and instance](/api/engine-lifecycle).
+- See how each Godot type maps to TypeScript: [Objects, signals and values](/api/objects-and-signals).

@@ -1,0 +1,90 @@
+---
+title: Type generation
+description: Use the generated Godot 4.8 types, describe your own scripts, and regenerate the types.
+sidebar:
+  order: 4
+---
+
+The package includes TypeScript types for the most used Godot 4.8 classes. They are generated from Godot's own `extension_api.json` and exported as `Godot`:
+
+```ts
+import { Godot, wrapGodotObject, type GodotObject } from 'nitro-ui-godot'
+
+export function followMouse(object: GodotObject) {
+  const camera = wrapGodotObject(object, 'Camera2D')
+  camera.processMode = Godot.NodeProcessMode.PROCESS_MODE_ALWAYS
+  camera.makeCurrent()
+}
+```
+
+| Export | |
+| --- | --- |
+| `Godot.Node2D` and other classes | Properties and methods in camelCase, including inherited ones |
+| `Godot.Key`, `Godot.Error` and other global enums | Constants and a type of the same name |
+| `Godot.NodeProcessMode` and other class enums | The class name followed by the enum name |
+
+Only the enums exist at runtime. The classes are types, so they add nothing to your bundle.
+
+## Classes without types
+
+Every Godot class works at runtime, with or without types. For one that isn't included, declare the members you need:
+
+```ts
+import { wrapGodotObject, type Godot, type GodotObject } from 'nitro-ui-godot'
+
+interface PathFollow2D extends Godot.Node2D {
+  progress: number
+  progressRatio: number
+}
+
+export function moveToEnd(object: GodotObject) {
+  if (!object.isClass('PathFollow2D')) throw new TypeError('Expected a PathFollow2D.')
+  wrapGodotObject<PathFollow2D>(object).progressRatio = 1
+}
+```
+
+## Your own scripts
+
+Describe a script the same way, by extending the class it extends. The names are camelCase:
+
+```gdscript title="enemy.gd"
+extends CharacterBody2D
+
+var max_health := 30
+
+func apply_stun(seconds: float) -> bool:
+	return seconds > 0.0
+```
+
+```ts title="Enemy.ts"
+import type { Godot } from 'nitro-ui-godot'
+
+export interface Enemy extends Godot.CharacterBody2D {
+  maxHealth: number
+  applyStun(seconds: number): boolean
+}
+```
+
+TypeScript can't check the interface against the script, so change both together.
+
+## Regenerate the types
+
+This part is for [contributors](/resources/contributing). The generator lives in `packages/nitro-ui-godot/scripts/generate-godot-types.ts` and writes `src/generated/godot-api.ts`. Run it in `packages/nitro-ui-godot`:
+
+```sh
+bun run generate:types                         # rewrites the committed types
+bun run generate:types --classes PathFollow2D  # also includes these classes
+bun run generate:types:check                   # fails if the types are out of date
+```
+
+| Flag | |
+| --- | --- |
+| `--classes Path2D,PathFollow2D` | Adds classes to the core ones. Base classes are always included. |
+| `--all` | Generates every class. |
+| `--check` | Fails if the committed file is out of date, and writes nothing. |
+| `--input <path>` | Reads another `extension_api.json`. |
+| `--output <path>` | Writes another file. Its imports are relative to `src/generated/`. |
+
+Without `--input`, the generator reads `vendor/headers/extension_api.json` if it exists. Otherwise it downloads the official Godot 4.8 file from a pinned commit and checks its SHA-256.
+
+To add a class for everyone, add it to `coreClasses` in the script and commit the regenerated file. Never edit the generated file by hand.

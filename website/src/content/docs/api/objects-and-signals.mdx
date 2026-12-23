@@ -1,0 +1,200 @@
+---
+title: Objects, signals and values
+description: Read properties, call methods, observe signals and pass values between TypeScript and Godot.
+sidebar:
+  order: 3
+---
+
+The bridge uses Godot's GDExtension interface, so it reaches everything a script can: nodes, resources, singletons, and the members of your own GDScript classes. Calls are synchronous and run on the main thread.
+
+## Wrap an object
+
+`wrapGodotObject` turns a raw reference into a proxy with camelCase members:
+
+```ts
+import { vec2, wrapGodotObject, type Godot, type GodotInstance } from 'nitro-ui-godot'
+
+interface Player extends Godot.CharacterBody2D {
+  health: number
+  takeDamage(amount: number): void
+}
+
+export function hurtPlayer(godot: GodotInstance) {
+  const root = godot.getRoot()
+  if (root === undefined) return
+  const node = wrapGodotObject(root, 'Window').getNodeOrNull('Main/Player')
+  if (node === null) return
+
+  const player = wrapGodotObject<Player>(node)
+  player.position = vec2(10, 20)
+  player.takeDamage(5)
+  console.log(player.health, player.isOnFloor())
+}
+```
+
+There are two ways to type it:
+
+- `wrapGodotObject(object, 'CharacterBody2D')` checks the class and throws if the object isn't one.
+- `wrapGodotObject<Player>(object)` trusts your interface. Use it for script members, which nothing describes at runtime.
+
+Every proxy also has these members:
+
+| Member | |
+| --- | --- |
+| `call(method, ...args)` | Calls a method by its exact Godot name. |
+| `get(property)`, `set(property, value)` | Read and set a property by its exact Godot name. |
+| `on(signal, listener)`, `once(signal, listener)` | Observe a [signal](#signals). |
+| `disconnectAll()` | Stops every listener added through this proxy. |
+| `free()` | Stops the listeners and [frees](#lifetime) the object. |
+| `raw` | The underlying `GodotObject`. |
+
+A member that doesn't exist reads as `undefined`, and setting it throws.
+
+<Aside type="caution" title="Values are copies">
+`player.position.x = 10` changes a copy and does nothing in Godot. Assign a whole value: `player.position = vec2(10, player.position.y)`.
+</Aside>
+
+## Names
+
+`getWorld2d` finds `get_world_2d`, `globalPosition` finds `global_position`, and so on for every member of the Godot 4.8 API. Only member names are converted. Pass input actions, node paths and class names the way Godot spells them.
+
+Script signals and methods can be observed and called under either name.
+
+## Signals
+
+In a component, use the hook. It connects while the component is mounted and always calls the latest handler:
+
+```tsx
+import { useState } from 'react'
+import { useGodotSignal, type Godot } from 'nitro-ui-godot'
+import { Text } from 'nitro-ui-renderer'
+
+export function Trigger({ area }: { area: Godot.Area2D | undefined }) {
+  const [visitor, setVisitor] = useState('nobody')
+  useGodotSignal(area, 'bodyEntered', (body) => setVisitor(body.name))
+  return <Text>{visitor}</Text>
+}
+```
+
+Elsewhere, `on` and `once` return a function that stops listening:
+
+```ts
+import type { Godot } from 'nitro-ui-godot'
+
+export function logExits(area: Godot.Area2D): () => void {
+  return area.on('bodyExited', (body) => console.log(`${body.name} left`))
+}
+```
+
+Arguments are typed for signals of built-in classes. For a script's signal they are `GodotOutput`, so narrow them first.
+
+- A listener runs inside Godot's `emit`, before the next line of the script. It can run during a physics step, where Godot forbids adding or removing physics bodies: use `callDeferred` for those changes.
+- A signal emitted on another thread, or while a view's surface changes, reaches the listener shortly afterwards on the main thread.
+- An error thrown by a listener is reported to Nitro's error handler. It doesn't stop the script.
+- Freeing the object, stopping the engine or reloading JavaScript disconnects the listener.
+
+## Singletons and autoloads
+
+```ts
+import { getGodotSingleton, wrapGodotObject, type GodotInstance } from 'nitro-ui-godot'
+
+export function readState(godot: GodotInstance) {
+  const input = getGodotSingleton(godot, 'Input')
+  const gameState = godot.getSingleton('GameState') // An autoload of the project
+  return {
+    isJumping: input?.isActionPressed('jump') ?? false,
+    level: gameState && wrapGodotObject(gameState).get('level'),
+  }
+}
+```
+
+In a component, use `useGodotSingleton(instance, 'Input')`. It returns `undefined` until the engine runs.
+
+## Static methods
+
+`wrapGodotClass` returns the static methods of a class:
+
+```ts
+import { Godot, userPath, wrapGodotClass, type GodotInstance } from 'nitro-ui-godot'
+
+export function readSave(godot: GodotInstance): string | undefined {
+  const file = wrapGodotClass(godot, 'FileAccess').open(
+    userPath('save.json'),
+    Godot.FileAccessModeFlags.READ,
+  )
+  return file?.getAsText()
+}
+```
+
+## Raw objects
+
+`GodotInstance` returns `GodotObject`s. They use Godot's own names, take arguments as an array, and throw if a member doesn't exist:
+
+```ts
+import { GodotObject, type GodotInstance } from 'nitro-ui-godot'
+
+export function addToGroup(godot: GodotInstance) {
+  const player = godot.getRoot()?.callMethod('get_node', ['Main/Player'])
+  if (player instanceof GodotObject) {
+    player.setProperty('position', { $type: 'Vector2', x: 10, y: 20 })
+    player.callMethod('add_to_group', ['heroes'])
+  }
+}
+```
+
+| Member | |
+| --- | --- |
+| `getProperty`, `setProperty`, `hasProperty`, `getPropertyList` | Properties |
+| `callMethod`, `callDeferred`, `hasMethod`, `getMethodList` | Methods |
+| `connectSignal`, `emitSignal`, `hasSignal`, `getSignalList` | Signals |
+| `getPackedByteArray`, `setPackedByteArray` | [Byte arrays](/api/performance#packed-arrays) |
+| `isValid`, `getClassName`, `getInstanceId`, `isClass`, `free` | Identity and lifetime |
+
+Two lookups of one node return two references. Compare them with `a.equals(b)`, not `===`.
+
+## Lifetime
+
+- A reference to a `RefCounted` object, such as a resource, keeps it alive.
+- A reference to any other object, such as a node, doesn't. When Godot frees it, `isValid()` returns `false` and everything else throws.
+- Nodes you create with `instantiateClass` or `instantiate` belong to you until you add them to the tree. Free them otherwise, because Godot doesn't collect them.
+- To remove a node that may be in use, call `queueFree()`. `free()` is immediate and throws if Godot is still using the object.
+
+Before you use a node you kept for a while, check `node.raw.isValid()`.
+
+## Values
+
+| Godot | TypeScript |
+| --- | --- |
+| `null` | `null` |
+| `bool` | `boolean` |
+| `int` | `number`, or `bigint` outside the safe integer range |
+| `float` | `number` |
+| `String`, `StringName`, `NodePath` | `string` |
+| `Object` | A proxy, or a `GodotObject` in the raw API |
+| `Array` | An array |
+| `Dictionary` | A plain object. With other keys than strings, `{ $type: 'Dictionary', entries }` |
+| `PackedByteArray` | `ArrayBuffer` |
+| Other packed number arrays | `{ $type: 'PackedFloat32Array', buffer }` |
+| `PackedStringArray` | `{ $type: 'PackedStringArray', values }` |
+| `Vector2`, `Color`, `Transform3D` and other structs | An object tagged with its Godot type, such as `{ $type: 'Vector2', x, y }` |
+
+Create tagged values with the [helpers](/api/nitro-ui-godot#values):
+
+```ts
+import { color, dictionary, transform3D, vec3 } from 'nitro-ui-godot'
+
+const tint = color(1, 0.5, 0.2)
+const spawn = transform3D(undefined, vec3(0, 2, 0))
+const scores = dictionary([
+  [1, 'Ada'],
+  [2, 'Grace'],
+])
+```
+
+A few conversions can surprise you:
+
+- A whole number such as `2` becomes an `int`, and `2.5` becomes a `float`. Godot converts them for typed properties and parameters. An untyped script variable keeps the type it got.
+- Vectors and colors store 32-bit floats, so `0.1` comes back as `0.10000000149011612`.
+- Returned strings lose their exact type. Use `stringName` or `nodePath` where the type matters, such as a dictionary key.
+- Typed arrays aren't values. Pass an `ArrayBuffer`, or use a helper such as `packedFloat32Array`.
+- A value nested more than 128 levels deep throws, because it probably contains itself.

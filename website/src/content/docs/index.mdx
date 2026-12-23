@@ -1,6 +1,6 @@
 ---
 title: nitro-ui-godot
-description: Godot Engine for NitroUI apps, a Nitro 1.0 module with Swift and Kotlin implementations behind one typed TypeScript API.
+description: Godot Engine 4.8 for NitroUI apps on iOS and Android, with a native view and a typed, synchronous bridge to Godot objects.
 mode: custom
 sidebar:
   hidden: true
@@ -28,12 +28,17 @@ import Prose from "@/components/landing/Prose.astro";
 
 ## Read the docs
 
-nitro-ui-godot brings the [Godot Engine](https://godotengine.org) to [NitroUI](https://nitro-ui.com) apps as a Nitro 1.0 module, with Swift and Kotlin implementations behind one typed TypeScript API.
+nitro-ui-godot embeds the [Godot Engine](https://godotengine.org) 4.8 in [NitroUI](https://nitro-ui.com) apps on iOS and Android. A `<GodotView />` shows the running project, and a typed, synchronous bridge reads and controls its nodes from TypeScript.
 
 - [Overview](/getting-started/overview): what the package does and what it needs.
-- [Installation](/getting-started/installation): add it to a NitroUI app.
-- [Quick start](/getting-started/quick-start): call it from your app.
-- [API reference](/api/nitro-ui-godot): `add()` and `greet()`.
+- [Installation](/getting-started/installation): add it, the engine and a Godot project to your app.
+- [Quick start](/getting-started/quick-start): show a project and talk to its nodes.
+- [GodotView](/api/godot-view): props, events, touches and several windows.
+- [Engine and instance](/api/engine-lifecycle): start, pause, reload, stop and restart.
+- [Objects, signals and values](/api/objects-and-signals): the GDExtension bridge.
+- [Type generation](/api/type-generation): typed Godot classes and your own scripts.
+- [Performance and frame stats](/api/performance): measure frames and move data cheaply.
+- [Building the engine](/resources/building-godot): compile Godot 4.8 from source.
 
 </Prose>
 

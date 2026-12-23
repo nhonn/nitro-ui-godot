@@ -1,0 +1,236 @@
+---
+title: Engine and instance
+description: Start, pause, reload, stop and restart the embedded Godot engine, and control the running instance.
+sidebar:
+  order: 2
+---
+
+A process runs at most one Godot engine. `GodotEngine` starts and stops it, and a `GodotInstance` controls it while it runs.
+
+## Start from a component
+
+```tsx
+import { GodotView, resolveBundledPath, useGodotEngine } from 'nitro-ui-godot'
+import { Text } from 'nitro-ui-renderer'
+
+export function Game() {
+  const { isRunning, isPaused, error } = useGodotEngine({
+    projectPath: resolveBundledPath('game.pck'),
+    maxFps: 60,
+  })
+
+  if (error !== undefined) return <Text>{error.message}</Text>
+  return (
+    <GodotView layout={{ flex: 1 }}>
+      {isPaused && <Text>Paused</Text>}
+      {!isRunning && <Text>Stopped</Text>}
+    </GodotView>
+  )
+}
+```
+
+| Result | |
+| --- | --- |
+| `instance` | The `GodotInstance`, or `undefined` while the engine isn't running. |
+| `isRunning` | Whether the engine is started, including while it is paused. |
+| `isPaused` | Whether `pause` stopped the frame loop. |
+| `error` | Why the last `start`, `stop`, `pause` or `resume` failed. The next one clears it. |
+| `start()` | Starts the engine with the latest options, or returns the running one. |
+| `stop()`, `pause()`, `resume()` | Control the engine for the whole app. |
+
+All components that use the hook share the engine and its state. If the engine is already running, the hook reuses it and ignores the new options. Unmounting doesn't stop it.
+
+Pass `autoStart: false` to start it later with `start()`.
+
+## Start from code
+
+```ts
+import { GodotEngine, resolveBundledPath } from 'nitro-ui-godot'
+
+const godot =
+  GodotEngine.getInstance() ??
+  GodotEngine.start({ projectPath: resolveBundledPath('game.pck') })
+```
+
+`start` blocks the main thread while the project loads. It throws if the engine is already running, an option isn't supported, or the project can't be loaded. The message then includes the first error Godot reported.
+
+<Aside type="caution" title="iOS needs a GodotView">
+On iOS, frames only run once the app has created its first `GodotView`. An engine started before that loads the project and then waits. Call `step()` if you need frames without a view.
+</Aside>
+
+| Method | |
+| --- | --- |
+| `GodotEngine.start(options)` | Starts the engine and loads the main scene. |
+| `GodotEngine.stop()` | Stops it and frees every Godot object. Does nothing if it isn't running. |
+| `GodotEngine.isRunning()` | Whether it is started, including while it is paused. |
+| `GodotEngine.getInstance()` | The running instance, or `undefined`. |
+| `GodotEngine.getVersion()` | The version of the embedded engine. |
+| `GodotEngine.getPlatformCapabilities()` | What this device supports. |
+
+## Options
+
+| Option | Default | |
+| --- | --- | --- |
+| `projectPath` | Required | A `.pck` or `.zip`, or on iOS also a directory with `project.godot`. |
+| `mainPack` | | The main pack, if it is separate from `projectPath`. |
+| `args` | | Extra Godot command line arguments. |
+| `renderer` | The project's setting | One of `availableRenderers`. On the iOS simulator, the default is `gl_compatibility`. |
+| `userDataDir` | The app's private storage | The directory behind `user://`. Throws on iOS, where it is always the Documents directory. |
+| `logLevel` | `'info'` | The least severe messages Godot logs, or `'silent'`. |
+| `maxFps` | The project's setting | `0` means no limit besides the display. |
+| `transparentBackground` | `false` | Allows [transparent views](/api/godot-view#transparent-background). |
+| `enableAudio` | `true` | Whether Godot outputs audio. |
+| `enablePhysics` | `true` | Whether Godot runs 2D and 3D physics. |
+| `enableThreading` | `false` | Has no effect yet. See `supportsThreading`. |
+
+## Capabilities
+
+```ts
+import { GodotEngine, type GodotRenderer } from 'nitro-ui-godot'
+
+const { availableRenderers } = GodotEngine.getPlatformCapabilities()
+const renderer: GodotRenderer = availableRenderers.includes('mobile') ? 'mobile' : 'gl_compatibility'
+```
+
+| Field | |
+| --- | --- |
+| `availableRenderers` | The values `renderer` accepts. Empty if the app was built without the Godot library. |
+| `supportsEmbeddedWindows` | Whether `createEmbeddedWindow` works. |
+| `supportsTransparentBackground` | Whether `transparentBackground` has an effect. |
+| `supportsThreading` | Whether `enableThreading` has an effect. Currently always `false`. |
+| `supportsRestart` | Whether the engine can start again after `stop`. |
+
+## Paths and packs
+
+`projectPath`, `mainPack` and `loadPack` accept a filesystem path, or a `bundle://` path for a file that ships with the app:
+
+```ts
+import { resolveBundledPath, userPath, type GodotInstance } from 'nitro-ui-godot'
+
+resolveBundledPath('game.pck') // bundle://game.pck
+userPath('save.json') // user://save.json
+
+export function loadLevels(godot: GodotInstance): boolean {
+  return godot.loadPack(resolveBundledPath('levels.pck'))
+}
+```
+
+`bundle://` is the app bundle's resource directory on iOS, and the `assets` directory on Android.
+
+`loadPack(path, replaceFiles?, offset?)` mounts another `.pck` or `.zip` into `res://` and returns whether it worked. By default, its files replace existing ones.
+
+## Pause and resume
+
+There are three separate ways a game stops drawing:
+
+| | Stops | Changes `isPaused` |
+| --- | --- | --- |
+| `pause()` | Frames, rendering and audio of the engine | Yes |
+| The app moves to the background | The same, until the app returns | No |
+| `<GodotView paused />` | Drawing in that view | No |
+
+On Android, the engine already stops when the Activity is paused, for example behind a permission dialog.
+
+If you paused the engine yourself, it stays paused when the app returns to the foreground. While it is paused, the scene tree stays accessible, and `step(deltaSeconds?)` runs single frames:
+
+```ts
+import type { GodotInstance } from 'nitro-ui-godot'
+
+export function advance(godot: GodotInstance, frames: number) {
+  godot.pause()
+  for (let i = 0; i < frames; i++) godot.step(1 / 60)
+}
+```
+
+`step` returns `false` if the project asked to quit. The time it advances is an estimate, because Godot measures time itself. It throws inside a callback of a running frame, and while the app is in the background.
+
+## Stop and restart
+
+`stop()` frees every Godot object. Afterwards, the old `GodotInstance` only answers `isStarted` and `isPaused`, and its objects only answer `isValid()`. Every other call throws. If a project calls `get_tree().quit()`, the engine stops the same way.
+
+You can call `stop()` from a signal handler or an `onFrame` listener. The engine then shuts down once the callback returns, so start it again later and not in the same callback.
+
+Stop the engine when your app is done with the game, not when a screen unmounts. Starting it again loads the project from scratch.
+
+## Reload JavaScript
+
+The engine keeps running when JavaScript reloads, and the game keeps its state. Listeners and signal connections of the old JavaScript are dropped. `useGodotEngine` and `GodotEngine.getInstance()` reconnect to the running engine.
+
+Options only apply when the engine starts. After changing them, call `stop()` and `start()`, or restart the app.
+
+## The instance
+
+### Scenes and resources
+
+| Method | |
+| --- | --- |
+| `getRoot()` | The root window of the scene tree. |
+| `getSceneTree()`, `getMainLoop()` | The main loop. `getSceneTree` returns `undefined` if the project uses another one. |
+| `getSingleton(name)` | An engine singleton or an autoload. |
+| `instantiateClass(className)` | A new object, or `undefined` if the class is unknown or abstract. |
+| `loadResource(path)` | A resource such as `res://player.tscn`, or `undefined`. Blocks while loading. |
+| `changeSceneToFile(path)`, `changeSceneToPacked(scene)` | Replace the current scene. Return Godot's `Error` code. |
+| `getResourcePath()`, `getUserDataPath()` | The filesystem paths behind `res://` and `user://`. |
+
+Godot adds the new scene at the end of the frame, so look its nodes up one frame later. These methods return [raw objects](/api/objects-and-signals#raw-objects): pass them to `wrapGodotObject` for typed members.
+
+### Input
+
+A `GodotView` already forwards its touches and keys. Use these methods for on-screen controls, tests and replays:
+
+```ts
+import { Godot, type GodotInstance } from 'nitro-ui-godot'
+
+export function jump(godot: GodotInstance) {
+  godot.dispatchAction('jump', true)
+  godot.dispatchAction('jump', false)
+}
+
+export function pressEnter(godot: GodotInstance) {
+  godot.dispatchKey({ keycode: Godot.Key.KEY_ENTER, pressed: true })
+  godot.dispatchKey({ keycode: Godot.Key.KEY_ENTER, pressed: false })
+}
+```
+
+| Method | |
+| --- | --- |
+| `dispatchAction(action, pressed, strength?)` | Presses or releases an action of the input map. |
+| `dispatchKey(event)` | Presses or releases a key. |
+| `dispatchTouch(event)` | Sends a finger event. Positions are in pixels of the window. |
+| `dispatchJoypadAxis(device, axis, value)` | Moves a joypad axis. |
+| `dispatchJoypadButton(device, button, pressed, pressure?)` | Presses or releases a joypad button. |
+
+### Events
+
+Each method returns a function that stops observing.
+
+| Method | Called |
+| --- | --- |
+| `onFrame(listener)` | After every frame, with the seconds it advanced. |
+| `onStateChange(listener)` | With `'running'`, `'paused'` or `'stopped'`. |
+| `onLog(listener)` | For every line Godot prints, down to the `logLevel`. |
+| `onError(listener)` | For every engine, script and shader error. |
+
+### Logs and errors
+
+A failing script doesn't throw in JavaScript. Observe its errors instead:
+
+```ts
+import type { GodotInstance } from 'nitro-ui-godot'
+
+export function reportScriptErrors(godot: GodotInstance): () => void {
+  return godot.onError(({ kind, message, file, line }) => {
+    console.error(`[${kind}] ${message} (${file}:${line})`)
+  })
+}
+```
+
+`onError` reports every error whose origin Godot names, even with `logLevel: 'silent'`. Log and error listeners run shortly after Godot reported the message, not inside the failing call.
+
+### Frame rate and time
+
+`setMaxFps(fps)` limits the frame rate and `setTimeScale(scale)` changes how fast game time passes. `getFrameStats()` measures both sides. See [Performance and frame stats](/api/performance).
+
+### Windows
+
+`createEmbeddedWindow`, `destroyEmbeddedWindow` and `listWindows` manage windows for [several views](/api/godot-view#several-windows).

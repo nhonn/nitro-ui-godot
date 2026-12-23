@@ -1,17 +1,38 @@
 ---
 title: Example app
-description: Run the NitroUI example that calls the API.
+description: Run the NitroUI example app and its Godot showcase project.
 sidebar:
   order: 1
 ---
 
-[`example`](https://github.com/nhonn/nitro-ui-godot/tree/master/example) is a NitroUI app that calls the API. It also holds the native [nitro-ui-harness](https://www.npmjs.com/package/nitro-ui-harness) tests in `example/__tests__`.
+[`example`](https://github.com/nhonn/nitro-ui-godot/tree/master/example) is a NitroUI app that runs a Godot project with four demos. It also holds the native [nitro-ui-harness](https://www.npmjs.com/package/nitro-ui-harness) tests in `example/__tests__`.
+
+| Demo | Shows |
+| --- | --- |
+| `sandbox_2d` | 2D physics, touches, input actions and signals |
+| `scene_3d` | A 3D scene with shaders, a camera and object picking |
+| `bridge_test` | Every value type, method calls, signals and byte arrays |
+| `perf_stress` | Thousands of nodes, bodies or instances |
+
+The [showcase project](https://github.com/nhonn/nitro-ui-godot/tree/master/example/godot) is text only and needs no editor. Its README lists the properties, methods and signals of each demo.
 
 ## Run it
 
+First [build the engine](/resources/building-godot) for your target. Then:
+
 ```sh
+bun install
 cd example
 bun run nitro-ui prepare
 bun run ios --device <simulator-UDID>
 bun run android --device <adb-serial>
+```
+
+## Run the native tests
+
+From the repository root:
+
+```sh
+bun run test:ios --device "<simulator name or UDID>"
+bun run test:android --device <adb-serial>
 ```

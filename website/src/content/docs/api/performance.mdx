@@ -1,0 +1,102 @@
+---
+title: Performance and frame stats
+description: Measure frames, limit the frame rate and move large data between Godot and TypeScript.
+sidebar:
+  order: 5
+---
+
+Godot's main loop, NitroUI and your JavaScript share the main thread. At 60 frames per second they share 16.7 ms per frame, and at 120 they share 8.3 ms. A slow script drops frames in the UI, and a slow render drops frames in the game.
+
+## Frame stats
+
+```tsx
+import { useGodotFrameStats, type GodotInstance } from 'nitro-ui-godot'
+import { Text } from 'nitro-ui-renderer'
+
+export function FrameRate({ godot }: { godot: GodotInstance | undefined }) {
+  const stats = useGodotFrameStats(godot, 500)
+  if (stats === undefined) return null
+  return <Text>{`${stats.fps} fps, ${stats.processTimeMs.toFixed(1)} ms`}</Text>
+}
+```
+
+The hook updates every `intervalMs`, by default once per second. You can also call `godot.getFrameStats()` at any time, or use the view's `onFrameStats` event, which runs about once per second while the view draws.
+
+| Field | |
+| --- | --- |
+| `fps` | Frames rendered in the last second. |
+| `processTimeMs` | Time spent processing the frame. |
+| `physicsTimeMs` | Time spent on the last physics step. |
+| `framesDrawn` | Frames drawn since the engine started. |
+| `drawCallCount`, `primitiveCount` | What the renderer drew. |
+| `objectCount`, `nodeCount` | Live Godot objects, and nodes in the scene tree. |
+| `staticMemoryBytes` | Memory in use. Always `0` in release builds of the engine, which don't track it. |
+| `videoMemoryBytes` | Video memory in use. |
+
+An `objectCount` that keeps growing usually means that nodes are created but never [freed](/api/objects-and-signals#lifetime).
+
+## Limit the frame rate
+
+The display drives the frame loop, and the engine picks evenly spaced frames out of it.
+
+- `maxFps` in the engine's options, or `godot.setMaxFps(fps)`, limits the whole engine. `0` removes the limit.
+- `maxFps` on a [`GodotView`](/api/godot-view) limits only how often that view draws.
+- A limit from the project settings or from `Engine.max_fps` in a script is adopted, and works the same way.
+
+For a scene that rarely changes, pause the engine or the view. That saves more power than a low limit.
+
+## Render less
+
+Set `contentScaleFactor` on the view to render fewer pixels. On a 3x screen, `contentScaleFactor={2}` renders less than half as many. NitroUI components on top stay sharp.
+
+## Packed arrays
+
+An `Array` is copied element by element. Use a packed array for large numeric data.
+
+**Reading doesn't copy.** A `PackedByteArray` arrives as an `ArrayBuffer`, and the other packed number arrays have a `buffer`. Both share Godot's memory:
+
+```ts
+import type { GodotObject } from 'nitro-ui-godot'
+
+export function averageHeight(terrain: GodotObject): number {
+  const heights = new Uint8Array(terrain.getPackedByteArray('get_height_map'))
+  let sum = 0
+  for (const height of heights) sum += height
+  return heights.length === 0 ? 0 : sum / heights.length
+}
+```
+
+`getPackedByteArray` takes the name of a property, or of a method without parameters. The proxy API shares memory the same way, for example in `image.getData()`.
+
+<Aside type="caution" title="Treat the buffer as read-only">
+Godot's copy-on-write doesn't notice writes from JavaScript, so they can change values Godot still uses. Copy the buffer first: `buffer.slice(0)`.
+</Aside>
+
+The buffer stays valid if Godot changes its array afterwards, because Godot then copies the data for itself. You keep the old contents, so read the property again for new ones.
+
+**Writing copies once**, because Godot owns the memory of its arrays:
+
+```ts
+import type { GodotObject } from 'nitro-ui-godot'
+
+export function drawLine(line: GodotObject, xy: Float32Array<ArrayBuffer>) {
+  line.setProperty('points', { $type: 'PackedVector2Array', buffer: xy.buffer })
+}
+```
+
+The helpers, such as `packedVector2Array` and `packedFloat32Array`, build a new buffer from your values. For data that changes every frame, keep one typed array and pass its `buffer`, as above.
+
+## Cross the bridge less
+
+Each property read and method call crosses into Godot. That is cheap, but not free:
+
+- Move loops over many nodes into GDScript, and call one method.
+- Return one `Dictionary` or packed array instead of reading many properties.
+- Prefer signals to polling in `onFrame`.
+- Don't set React state in `onFrame`. It renders on every frame. Update state from a signal or an interval.
+
+## Profile
+
+The core marks **Start engine**, **Stop engine** and **Godot frame** in native traces. On iOS, they appear under Points of Interest in Instruments. On Android, they appear in a Perfetto system trace with the prefix `NitroUiGodot:`.
+
+Measure with a release build of the engine on a device. Debug builds are much slower, and the iOS simulator only has OpenGL ES.

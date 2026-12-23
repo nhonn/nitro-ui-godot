@@ -4,4 +4,19 @@ All notable changes to `nitro-ui-godot` are documented here. The format follows 
 
 ## [Unreleased]
 
-[Unreleased]: https://github.com/nhonn/nitro-ui-godot/commits/main
+### Added
+
+- Godot 4.8 embedded as a library on iOS and Android, with scripts in `godot/scripts/` that build it from source.
+- `GodotView`, which shows a window of the running engine and lays out its children on top. It has a frame rate limit, a render scale, transparency, gesture policies and PNG capture.
+- `GodotEngine` and `GodotInstance` to start, pause, step, stop and restart the engine, load packs and scenes, send input, observe frames, logs and errors, and show several windows.
+- `GodotObject` and `wrapGodotObject` to read properties, call methods and observe signals of any Godot object, including script members.
+- `getGodotSingleton` and `wrapGodotClass` for engine singletons and static methods.
+- Conversions for every Godot `Variant` type, with helpers such as `vec2` and `color`, and type guards. Packed number arrays read from Godot share its memory instead of being copied.
+- Generated types for the most used Godot 4.8 classes, enums and signals, exported as `Godot`.
+- The hooks `useGodotEngine`, `useGodotSignal`, `useGodotSingleton` and `useGodotFrameStats`.
+
+### Removed
+
+- The sample `Godot.add` and `Godot.greet` methods. `Godot` now holds the generated types.
+
+[Unreleased]: https://github.com/nhonn/nitro-ui-godot/commits/master

@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 460" width="800" height="460">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#182a8c"/>
+      <stop offset=".32" stop-color="#7054dd"/>
+      <stop offset=".58" stop-color="#f490ac"/>
+      <stop offset=".8" stop-color="#ffd594"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fffad8"/>
+      <stop offset="1" stop-color="#ffae92"/>
+    </linearGradient>
+    <linearGradient id="rock" x2="0" y2="1">
+      <stop stop-color="#352579"/>
+      <stop offset="1" stop-color="#101033"/>
+    </linearGradient>
+    <path id="star" d="M0-9 2-2 8 0 2 2 0 9-2 2-8 0-2-2Z" fill="#fff6de"/>
+    <path id="pine" d="M-4 0v-16h-25l16-25h-10l15-24h-8L0-102l16 37H8l15 24H13l16 25H4V0Z"/>
+    <g id="gem">
+      <path d="M0-23 16 0 0 23-16 0Z" fill="#fc9321" stroke="#a83754" stroke-width="4" stroke-linejoin="round"/>
+      <path d="M0-23 16 0H-16Z" fill="#fff7b6"/>
+      <path d="M0-23 16 0H0ZM-16 0H0v23Z" fill="#ffda46"/>
+      <path d="M0-12 7 0 0 12-7 0Z" fill="#fffbd4"/>
+    </g>
+  </defs>
+
+  <rect width="800" height="460" fill="url(#sky)"/>
+  <g fill="#ffd7e1" opacity=".14">
+    <circle cx="632" cy="234" r="180"/>
+    <circle cx="632" cy="234" r="135"/>
+  </g>
+  <circle cx="632" cy="234" r="99" fill="url(#sun)"/>
+  <g fill="#ffe8e9" opacity=".38">
+    <path d="M0 130h87l11-11h52l16 16h36l6 6H0Zm87 30h89l13 7H74Z"/>
+    <path d="M537 201h111l21-12h59l21-16h51v40H508Zm-36 23h96l11 5H492Z"/>
+  </g>
+  <g fill="#fff4ee">
+    <circle cx="58" cy="103" r="2"/><circle cx="235" cy="111" r="3"/>
+    <circle cx="331" cy="79" r="2"/><circle cx="427" cy="28" r="2"/>
+    <circle cx="519" cy="52" r="2"/><circle cx="694" cy="111" r="2"/>
+    <circle cx="267" cy="165" r="2"/><circle cx="160" cy="94" r="2"/>
+    <circle cx="461" cy="89" r="2"/><circle cx="207" cy="37" r="2"/>
+    <use href="#star" x="291" y="44"/><use href="#star" x="395" y="95"/>
+    <use href="#star" x="617" y="39"/><use href="#star" x="107" y="189"/>
+  </g>
+
+  <!-- Successive ridges recede into the sunset. -->
+  <path fill="#ab65b4" d="M0 230 98 179l47 41 59-26 145 109 118-68 24 7 59-48 64 70 132-46 54-29v271H0Z"/>
+  <path fill="#774fba" d="m0 178 78 77 86-33 122 96 36-10 80 40 84-54 76 12 99-53 70 2 69-83v288H0Z"/>
+  <path fill="#51429d" d="m0 245 98 46 72-13 77 71 54-7 121 63 74-54 104-17 88-77 112-26v229H0Z"/>
+  <g fill="#332e80">
+    <use href="#pine" transform="translate(42 323) scale(1.6)"/>
+    <use href="#pine" transform="translate(109 323) scale(1.1)"/>
+    <use href="#pine" transform="translate(159 330) scale(.82)"/>
+    <use href="#pine" transform="translate(683 282) scale(.72)"/>
+    <use href="#pine" transform="translate(744 299) scale(1.42)"/>
+    <use href="#pine" transform="translate(797 298) scale(1.86)"/>
+    <path d="m0 294 112-4 150 110 98 19 71 28 68-42 49-9 100-93 152-54v211H0Z"/>
+  </g>
+  <g fill="#1e1956">
+    <use href="#pine" transform="translate(5 349) scale(1.12)"/>
+    <use href="#pine" transform="translate(63 340) scale(.76)"/>
+    <use href="#pine" transform="translate(773 311) scale(1.13)"/>
+    <use href="#pine" transform="translate(722 311) scale(.7)"/>
+  </g>
+
+  <!-- Basalt ledges with sunlit edges. -->
+  <path fill="url(#rock)" d="M0 320h269v58l-24 26v56H0Zm558-41h242v181H600v-59l-42-33Z"/>
+  <path fill="#43318d" d="M0 326h269l-45 62 3-38-43 14-28 45-13-59-62 33 9-34-90 9Zm558-41h242l-23 45-38-14-48 63-2-69-47 23-18-16-28 78-38-32Z"/>
+  <path fill="#6b45bf" d="M0 321h269v15l-41 19-22-15-26 26-64-21-50 14-32-17-34 11Zm558-42h242v26l-88 11-31-16-40 28-20-26-47 39-16-20Z"/>
+  <path fill="#ff6553" d="M0 313h269v19H0Zm558-41h242v19H558Z"/>
+  <path fill="#ffc298" d="M0 313h269v6H0Zm558-41h242v6H558Z"/>
+  <path fill="#ff9574" d="m101 314-9-16 17 9 5-16 9 17 16-6-8 12Zm556-41-10-16 15 9 11-22 2 21 17-8-10 16Z"/>
+
+  <use href="#gem" x="435" y="161"/>
+  <use href="#gem" x="511" y="132"/>
+  <use href="#gem" x="587" y="148"/>
+  <use href="#star" x="564" y="121"/>
+  <use href="#star" x="458" y="171"/>
+  <use href="#star" x="493" y="105"/>
+
+  <!-- A jumping robot with a trailing scarf. -->
+  <g transform="translate(337 214) rotate(-10)" stroke="#191747" stroke-width="6" stroke-linejoin="round">
+    <path d="M-13 25-35 43l-18-14M9 23l23 6 4 14M-17 4l-29 10M17 4l29-6" fill="none" stroke-width="16" stroke-linecap="round"/>
+    <rect x="-23" y="-10" width="46" height="43" rx="13" fill="#b5c7fc"/>
+    <path d="m4-42 6-23" fill="none"/>
+    <circle cx="10" cy="-65" r="8" fill="#ff654d"/>
+    <path d="M-16-8Q-54-29-70-15t-49 3l12 13-12 9q28 13 53-2t49 6Z" fill="#ff5530"/>
+    <rect x="-27" y="-13" width="56" height="21" rx="10" fill="#ff7956"/>
+    <rect x="-37" y="-52" width="80" height="50" rx="20" fill="#fff"/>
+    <rect x="-14" y="-42" width="51" height="31" rx="13" fill="#191747" stroke="none"/>
+    <path d="M2-31v9m21-9v9" stroke="#7df5fe" stroke-linecap="round"/>
+    <circle cx="-50" cy="15" r="10" fill="#fff"/>
+    <circle cx="49" cy="-5" r="10" fill="#fff"/>
+  </g>
+  <path d="m237 300 13-16m13 7 20-26m-4 31 6-8" stroke="#ffecd7" stroke-width="6" stroke-linecap="round"/>
+  <use href="#star" x="222" y="264"/>
+</svg>

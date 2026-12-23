@@ -4,18 +4,18 @@ import pkg from "../../../../packages/nitro-ui-godot/package.json";
 const renderer = pkg.peerDependencies?.["nitro-ui-renderer"]?.replace(/^[^\d]*/, "") ?? "0.6.1";
 
 const stats = [
-  { value: "Nitro 1.0", label: "nitro-core nightly 137" },
+  { value: "4.8", label: "Godot Engine" },
+  { value: "iOS 16+", label: "device and simulator" },
+  { value: "API 26+", label: "Android 8.0 or later" },
   { value: `${renderer}+`, label: "nitro-ui-renderer" },
-  { value: "Swift", label: "iOS implementation" },
-  { value: "Kotlin", label: "Android implementation" },
 ];
 ---
 
-<section class="pt-16 md:pt-20">
-  <div class="grid grid-cols-1 border-y border-border min-[480px]:grid-cols-2 md:grid-cols-4">
+<section aria-label="Requirements" class="pt-16 md:pt-20">
+  <div class="grid grid-cols-1 border-y border-border min-[480px]:grid-cols-2 lg:grid-cols-4">
     {stats.map((stat) => (
-      <div class="border-border px-6 py-8 not-first:border-t min-[480px]:nth-2:border-t-0 min-[480px]:even:border-l md:not-first:border-t-0 md:not-first:border-l">
-        <p class="m-0 text-[40px] font-semibold leading-[1.2] tracking-[-1px] text-heading">{stat.value}</p>
+      <div class="border-border px-6 py-8 not-first:border-t min-[480px]:nth-2:border-t-0 min-[480px]:even:border-l lg:not-first:border-t-0 lg:not-first:border-l">
+        <p class="m-0 text-[32px] xl:text-[40px] font-semibold leading-[1.2] tracking-[-1px] text-heading">{stat.value}</p>
         <p class="mt-2 mb-0 text-sm text-muted-foreground">{stat.label}</p>
       </div>
     ))}

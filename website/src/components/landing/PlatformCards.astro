@@ -1,90 +1,80 @@
 ---
+import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
 import SectionHeader from "./SectionHeader.astro";
 
 const cards = [
   {
     tone: "coral",
-    eyebrow: "Android",
-    title: "Kotlin",
-    tagline: "A HybridObject implementation linked into the NitroUI Android runtime.",
-    href: "/getting-started/installation",
-    mark: "Kotlin",
+    eyebrow: "NitroUI",
+    title: "GodotView",
+    tagline: "Show a Godot window in your layout. Place native score labels and menus on top as children.",
+    href: "/api/godot-view",
+    icon: "ph:stack-duotone",
   },
   {
     tone: "blue",
-    eyebrow: "iOS",
-    title: "Swift",
-    tagline: "A Swift package the NitroUI CLI links into the iOS build.",
-    href: "/getting-started/installation",
-    mark: "Swift",
+    eyebrow: "GDExtension",
+    title: "C++ bridge",
+    tagline: "Call a method on a node or script through Nitro and GDExtension. Use the result on the next line.",
+    href: "/api/objects-and-signals",
+    icon: "ph:arrows-left-right-duotone",
   },
   {
     tone: "magenta",
-    eyebrow: "Godot",
-    title: "One API",
-    tagline: "The same typed TypeScript calls on both platforms.",
-    href: "/api/nitro-ui-godot",
-    mark: "{ }",
+    eyebrow: "Godot 4.8",
+    title: "LibGodot",
+    tagline: "Link the engine as a library. All views share one running project, even when you remount a view.",
+    href: "/api/engine-lifecycle",
+    icon: "ph:cube-duotone",
   },
   {
     tone: "dark",
-    eyebrow: "Nitro 1.0",
-    title: "Nitrogen",
-    tagline: "Bindings generated from one HybridObject spec, never edited by hand.",
-    href: "/resources/contributing",
-    mark: "Native",
+    eyebrow: "Native hosts",
+    title: "iOS & Android",
+    tagline: "Swift and Kotlin handle the display, rendering surface and touch input behind the same TypeScript API.",
+    href: "/getting-started/overview#platform-differences",
+    icon: "ph:devices-duotone",
   },
-] as const;
+];
 ---
 
-<section class="pt-16 md:pt-20">
-  <SectionHeader title="Two platforms. One API." subtitle="Native code on each platform, one spec in TypeScript." />
-  <div class="-mx-5 flex snap-x snap-mandatory scroll-px-5 gap-4 overflow-x-auto px-5 pb-2 md:-mx-8 md:scroll-px-8 md:px-8 lg:mx-0 lg:grid lg:grid-cols-4 lg:overflow-visible lg:px-0 lg:pb-0">
+<section class="pt-16 md:pt-24">
+  <SectionHeader
+    title="How it fits together"
+    subtitle="NitroUI and Godot’s main loop share the main thread. Calls from TypeScript into Godot run synchronously."
+  />
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
     {cards.map((card) => (
       <a
         href={card.href}
-        class:list={["landing-card", `tone-${card.tone}`]}
-        class="relative isolate flex min-h-95 shrink-0 basis-75 snap-start flex-col overflow-hidden rounded-[32px] p-8 text-white no-underline transition-transform duration-200 hover:-translate-y-1 hover:text-white lg:basis-auto"
+        class:list={[
+          "flex flex-col items-start rounded-[28px] p-6 text-white no-underline transition-transform duration-200 hover:text-white motion-safe:hover:-translate-y-1 xl:p-8",
+          `tone-${card.tone}`,
+        ]}
       >
-        <span class="self-start rounded-full bg-white/20 px-2.5 py-1 text-[13px] font-semibold leading-normal">{card.eyebrow}</span>
-        <h3 class="mt-6 mb-0 text-[32px] font-semibold leading-[1.15] tracking-[-0.8px] text-white [overflow-wrap:anywhere]">{card.title}</h3>
-        <p class="mt-3 mb-0 text-sm leading-normal text-white/82">{card.tagline}</p>
-        <span class="mt-auto block pt-8 text-[44px] font-semibold leading-none tracking-[-1.5px] text-white/95" aria-hidden="true">{card.mark}</span>
+        <span class="rounded-full bg-black/20 px-3 py-1 text-[13px] font-semibold leading-normal">{card.eyebrow}</span>
+        <h3 class="mt-5 mb-0 text-[26px] font-semibold leading-tight tracking-[-0.03em] text-white xl:text-[32px]">{card.title}</h3>
+        <p class="mt-3 mb-0 text-[15px] leading-normal">{card.tagline}</p>
+        <div class="mt-auto flex w-full items-end justify-between pt-6 md:pt-10">
+          <Icon name={card.icon} class="size-14 md:size-18" />
+          <Icon name="ph:arrow-up-right" class="size-6" />
+        </div>
       </a>
     ))}
   </div>
 </section>
 
 <style>
-  .landing-card::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
+  .tone-coral {
+    background: radial-gradient(ellipse 115% 82% at 95% 112%, #ffbc78, var(--mm-coral) 37%, transparent 65%), #b83119;
   }
-  .tone-coral { background: #ff5530; }
-  .tone-coral::before {
-    background:
-      radial-gradient(circle at 85% 110%, rgba(255, 196, 120, 0.85), transparent 55%),
-      radial-gradient(circle at 0% 0%, rgba(214, 40, 40, 0.55), transparent 60%);
+  .tone-blue {
+    background: radial-gradient(ellipse 115% 82% at 95% 112%, var(--mm-cyan), var(--mm-blue) 43%, transparent 78%), #153eaf;
   }
-  .tone-blue { background: #1456f0; }
-  .tone-blue::before {
-    background:
-      radial-gradient(circle at 90% 105%, rgba(61, 174, 255, 0.95), transparent 55%),
-      radial-gradient(circle at 0% 0%, rgba(23, 67, 125, 0.6), transparent 60%);
+  .tone-magenta {
+    background: radial-gradient(ellipse 115% 82% at 95% 112%, var(--mm-magenta), var(--mm-purple) 40%, transparent 73%), #8d247f;
   }
-  .tone-magenta { background: #ea5ec1; }
-  .tone-magenta::before {
-    background:
-      radial-gradient(circle at 90% 110%, rgba(168, 85, 247, 0.9), transparent 58%),
-      radial-gradient(circle at 0% 0%, rgba(255, 140, 200, 0.6), transparent 55%);
-  }
-  .tone-dark { background: #0a0a0a; box-shadow: rgba(0, 0, 0, 0.08) 0 0 22px 0; }
-  .tone-dark::before {
-    background:
-      radial-gradient(circle at 100% 100%, rgba(168, 85, 247, 0.55), transparent 50%),
-      radial-gradient(circle at 70% 120%, rgba(20, 86, 240, 0.55), transparent 55%);
+  .tone-dark {
+    background: radial-gradient(ellipse 115% 82% at 95% 112%, var(--mm-purple), #292369 42%, transparent 72%), #0a0a0a;
   }
 </style>

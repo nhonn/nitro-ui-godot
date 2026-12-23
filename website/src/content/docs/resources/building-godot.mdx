@@ -1,0 +1,83 @@
+---
+title: Building the engine
+description: Compile Godot 4.8 as an embeddable library for iOS and Android with the scripts in godot/scripts.
+sidebar:
+  order: 0
+---
+
+The package embeds LibGodot: Godot 4.8-stable, built as a library from the official source plus a series of patches. Build it yourself to work on this package, to change the engine, or until prebuilt engines are published.
+
+Work from a clone of the [repository](https://github.com/nhonn/nitro-ui-godot). iOS builds need a Mac.
+
+## Prerequisites
+
+| Tool | Version | For |
+| --- | --- | --- |
+| Python and SCons | 3.12 and 4.11.1, with the `zstandard` package | Both |
+| Xcode | 27 | iOS |
+| JDK | 17 | Android |
+| Android NDK | 29.0.14206865 | Android |
+| Android build-tools and platform | 36.1.0 and `android-36` | Android |
+
+```sh
+uv tool install --python 3.12 --with zstandard scons
+sdkmanager 'ndk;29.0.14206865' 'build-tools;36.1.0' 'platforms;android-36'
+```
+
+Android builds also need `ANDROID_HOME`. The engine tree takes several gigabytes once built, and the compiler cache up to 20 GB more.
+
+## Build
+
+Run these from the repository root, and leave out the platform you don't need:
+
+```sh
+godot/scripts/fetch-engine.sh
+godot/scripts/build-ios.sh --simulator --debug
+godot/scripts/build-android.sh --abi arm64-v8a --debug
+godot/scripts/package.sh --local
+```
+
+`package.sh --local` copies the result into `packages/nitro-ui-godot/vendor/`. The next native build of the example app uses it instead of the release pinned in `godot.json`. Git ignores the directory.
+
+On iOS, Xcode caches that choice. After you add or remove `vendor/ios`, run `bun run nitro-ui prepare` in `example`, then **File > Packages > Reset Package Caches** in Xcode.
+
+| Script | Options |
+| --- | --- |
+| `fetch-engine.sh` | Clones the pinned commit and applies the patches. `--force` discards local changes in the engine tree. |
+| `build-ios.sh` | `--simulator`, `--device`, `--debug`, `--release` |
+| `build-android.sh` | `--abi arm64-v8a`, `--abi x86_64`, `--debug`, `--release` |
+| `package.sh` | `--local` fills `vendor/`. `--dist` writes archives and SHA-256 sums to `godot/dist/`. `--debug` or `--release` picks the configuration. |
+
+Slices and ABIs add up. To run on a simulator and a device, pass both `--simulator` and `--device`. `package.sh --local` copies one configuration at a time, `debug` by default.
+
+## Tune the build
+
+| Variable | |
+| --- | --- |
+| `GODOT_WORK_DIR` | Where the source, objects and caches go. Defaults to `godot/.work/`. |
+| `GODOT_JOBS` | The number of parallel compiles. Defaults to one less than your CPU cores. |
+| `GODOT_CACHE_LIMIT_GB` | The size of the SCons cache. Defaults to `20`. |
+
+Run one build at a time on a machine with 16 GB of memory.
+
+`godot/engine.json` pins the upstream commit, the toolchain and the SCons flags for each platform.
+
+## Patches
+
+Godot can't yet draw into a view of another app, or start twice in one process. The series in `godot/patches/4.8-stable/` adds that, along with lifecycle callbacks and log hooks. Most of it comes from [`migeran/godot`](https://github.com/migeran/godot/tree/migeran_libgodot_master), under the MIT license.
+
+To change the engine:
+
+1. Commit your change in `godot/.work/godot`.
+2. Export the series into `godot/patches/4.8-stable/` with `git format-patch --zero-commit --no-signature --binary --full-index`.
+3. Set `patches.tree` in `godot/engine.json` to the output of `git rev-parse 'HEAD^{tree}'`, and update `patches.count`.
+
+`fetch-engine.sh` fails if the patched source doesn't match that tree. The [engine README](https://github.com/nhonn/nitro-ui-godot/blob/master/godot/README.md) explains the patches in detail.
+
+## Things to know
+
+- **iOS simulator:** only OpenGL ES works. Device builds also have Metal.
+- **iOS symbols:** Godot's copies of zlib, libpng, FreeType, mbedTLS and others are global symbols in the static library. They can clash with the same libraries in your app.
+- **Android:** the app needs a [`pickFirsts` rule](/getting-started/installation#duplicate-libc_sharedso-on-android) for `libc++_shared.so`.
+- **Missing ABI:** the Android app still builds for an ABI you didn't build the engine for, but the engine can't start there. `availableRenderers` is then empty.
+- **Release builds** don't track static memory, so `staticMemoryBytes` is `0`.

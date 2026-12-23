@@ -1,6 +1,6 @@
 ---
 title: Contributing
-description: Set up the workspace, run the checks and open a pull request.
+description: Set up the workspace, build the engine, run the checks and open a pull request.
 sidebar:
   order: 2
 ---
@@ -15,19 +15,24 @@ You need [Bun](https://bun.sh) 1.5 or newer. iOS work needs Xcode 27; Android wo
 bun install # links the workspace, generates bindings and prepares the example
 ```
 
-| Path                                                 | Contents                                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------- |
-| `packages/nitro-ui-godot/src`                     | The TypeScript API and the `Godot.nitro.ts` Nitro spec. |
-| `packages/nitro-ui-godot/ios`                     | The Swift implementation.                                     |
-| `packages/nitro-ui-godot/android/src/main/java/…` | The Kotlin implementation.                                    |
-| `example`                                            | A NitroUI app that calls the API, and the native tests.       |
-| `website`                                            | This documentation site.                                      |
+That is enough for the TypeScript API and this site. To build or test native code, also [build the engine](/resources/building-godot), which needs SCons and, for Android, a pinned NDK and build-tools.
 
-After changing `Godot.nitro.ts` or a type it imports, regenerate the bindings with `bun run specs`. Never edit `nitrogen/generated`.
+| Path | Contents |
+| --- | --- |
+| `packages/nitro-ui-godot/src` | The TypeScript API, hooks and generated Godot types. The Nitro specs are in `src/specs`. |
+| `packages/nitro-ui-godot/cpp` | The C++ core that both platforms share. |
+| `packages/nitro-ui-godot/ios` | The Swift view and host. |
+| `packages/nitro-ui-godot/android/src/main` | The Kotlin view and host. |
+| `packages/nitro-ui-godot/scripts` | The [type generator](/api/type-generation#regenerate-the-types). |
+| `godot` | The engine's build scripts and patches. |
+| `example` | The [example app](/resources/example-app), its Godot project and the native tests. |
+| `website` | This documentation site. |
+
+After changing a `*.nitro.ts` spec or a type it imports, regenerate the bindings with `bun run specs`. Never edit `nitrogen/generated`.
 
 ## Checks
 
-CI runs these on every pull request. Run them before you push:
+Run these before you push:
 
 ```sh
 bun run lint
@@ -36,7 +41,7 @@ bun run typecheck
 bun run test
 ```
 
-`bun run test` runs the TypeScript unit tests. Native behaviour is covered by harness tests in `example/__tests__`, which run inside the example app:
+`bun run test` runs the TypeScript unit tests. Native behaviour is covered by harness tests in `example/__tests__`, which run inside the example app and need a built engine:
 
 ```sh
 bun run test:ios --device "<simulator name or UDID>"
@@ -56,8 +61,9 @@ bun run build # static site in website/dist
 
 ## Pull requests
 
-- Keep the Swift and Kotlin implementations in step.
+- Put behaviour that both platforms share into the C++ core, and keep the Swift and Kotlin hosts in step.
 - Add an entry under `## [Unreleased]` in `packages/nitro-ui-godot/CHANGELOG.md` for user-visible changes.
 - Add or update harness tests for native behaviour.
+- Update these docs when the API changes.
 
 See [CONTRIBUTING.md](https://github.com/nhonn/nitro-ui-godot/blob/master/CONTRIBUTING.md) for the release process.

@@ -5,18 +5,62 @@ import { buttonSecondary } from "./buttons";
 
 const samples = [
   {
-    id: "sync",
-    label: "Sync",
-    code: `import { Godot } from 'nitro-ui-godot'
+    id: "view",
+    label: "View",
+    code: `import {
+  GodotView,
+  resolveBundledPath,
+  useGodotEngine,
+} from 'nitro-ui-godot'
 
-Godot.add(2, 3) // 5`,
+export function Game() {
+  useGodotEngine({
+    projectPath: resolveBundledPath('game.pck'),
+  })
+
+  return <GodotView layout={{ flex: 1 }} />
+}`,
   },
   {
-    id: "async",
-    label: "Async",
-    code: `import { Godot } from 'nitro-ui-godot'
+    id: "jump",
+    label: "Jump",
+    code: `import { vec2, type Godot } from 'nitro-ui-godot'
 
-const greeting = await Godot.greet('Ada') // 'Hi, Ada!'`,
+export function jump(player: Godot.CharacterBody2D) {
+  if (!player.isOnFloor()) return
+
+  // Keep horizontal speed and launch upward.
+  player.velocity = vec2(player.velocity.x, -420)
+}`,
+  },
+  {
+    id: "signal",
+    label: "Signal",
+    code: `import { useState } from 'react'
+import { Text } from 'nitro-ui-renderer'
+import { useGodotSignal, type Godot } from 'nitro-ui-godot'
+
+export function Score({ gem }: { gem: Godot.Area2D }) {
+  const [score, setScore] = useState(0)
+  useGodotSignal(gem, 'bodyEntered', (body) => {
+    if (body.name === 'Player') setScore(n => n + 1)
+  })
+
+  return <Text>{String(score)}</Text>
+}`,
+  },
+  {
+    id: "bytes",
+    label: "Bytes",
+    code: `import type { Godot } from 'nitro-ui-godot'
+
+export function spriteBytes(image: Godot.Image) {
+  // Godot's PackedByteArray shares memory with JS.
+  const buffer: ArrayBuffer = image.getData()
+
+  // Treat the view as read-only. Copy before editing.
+  return new Uint8Array(buffer)
+}`,
   },
 ];
 ---
@@ -26,13 +70,13 @@ const greeting = await Godot.greet('Ada') // 'Hi, Ada!'`,
     <div>
       <SectionHeader
         flush
-        title="Call native code from TypeScript"
-        subtitle="Import the HybridObject and call it. Nitrogen generates the bindings."
+        title="A platformer in TypeScript"
+        subtitle="Load a bundled game, make the player jump, count gems with a signal and read sprite data without copying it."
       />
-      <a href="/api/nitro-ui-godot" class:list={[buttonSecondary, "mt-8"]}>Read the API</a>
+      <a href="/getting-started/quick-start" class:list={[buttonSecondary, "mt-8"]}>Read the quick start</a>
     </div>
     <div data-landing-showcase class="landing-showcase min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-      <div role="tablist" aria-label="Code samples" class="flex border-b border-border px-2">
+      <div role="tablist" aria-label="Code samples" class="grid grid-cols-4 border-b border-border sm:flex sm:px-2">
         {samples.map((sample, index) => (
           <button
             type="button"
@@ -41,15 +85,15 @@ const greeting = await Godot.greet('Ada') // 'Hi, Ada!'`,
             aria-controls={`landing-panel-${sample.id}`}
             aria-selected={index === 0 ? "true" : "false"}
             tabindex={index === 0 ? 0 : -1}
-            class="-mb-px cursor-pointer border-0 border-b-2 border-solid border-transparent bg-transparent px-3 pt-3.5 pb-3 font-[inherit] text-sm leading-[1.4] font-semibold text-muted-foreground transition-colors hover:text-heading aria-selected:border-primary aria-selected:text-heading md:px-5 md:pt-4 md:pb-3.5"
+            class="-mb-px cursor-pointer border-0 border-b-2 border-solid border-transparent bg-transparent pt-3.5 pb-3 font-[inherit] text-sm leading-[1.4] font-semibold text-muted-foreground transition-colors hover:text-heading aria-selected:border-primary aria-selected:text-heading sm:px-5 md:pt-4 md:pb-3.5"
           >
             {sample.label}
           </button>
         ))}
       </div>
       {samples.map((sample, index) => (
-        <div role="tabpanel" id={`landing-panel-${sample.id}`} aria-labelledby={`landing-tab-${sample.id}`} hidden={index !== 0}>
-          <Code code={sample.code} lang="ts" />
+        <div role="tabpanel" tabindex="0" id={`landing-panel-${sample.id}`} aria-labelledby={`landing-tab-${sample.id}`} hidden={index !== 0}>
+          <Code code={sample.code} lang="tsx" />
         </div>
       ))}
     </div>
@@ -70,8 +114,17 @@ const greeting = await Godot.greet('Ada') // 'Hi, Ada!'`,
     display: none;
   }
   .landing-showcase :global(pre.astro-code) {
-    padding: 1.25rem;
+    padding: clamp(0.75rem, 2vw, 1.25rem);
     font-size: 13px;
+  }
+  .landing-showcase :global(pre.astro-code code) {
+    width: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .landing-showcase :global(pre.astro-code .line) {
+    margin-inline: 0;
+    padding-inline: 0;
   }
 </style>
 
@@ -96,6 +149,7 @@ const greeting = await Godot.greet('Ada') // 'Hi, Ada!'`,
           const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
           if (!step) return;
           const next = tabs[(index + step + tabs.length) % tabs.length];
+          if (!next) return;
           select(next);
           next.focus();
         });

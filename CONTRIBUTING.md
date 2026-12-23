@@ -10,19 +10,54 @@ You need [Bun](https://bun.sh) 1.5 or newer. iOS work needs Xcode 27; Android wo
 bun install          # links the workspace, generates bindings and prepares the example
 ```
 
-| Path                                              | Contents                                                |
-| ------------------------------------------------- | ------------------------------------------------------- |
-| `packages/nitro-ui-godot/src`                     | The TypeScript API and the `Godot.nitro.ts` Nitro spec. |
-| `packages/nitro-ui-godot/ios`                     | The Swift implementation.                               |
-| `packages/nitro-ui-godot/android/src/main/java/…` | The Kotlin implementation.                              |
-| `example`                                         | A NitroUI app that calls the API, and the native tests. |
-| `website`                                         | The documentation site.                                 |
+That is enough for the TypeScript API and the website. Native work also needs [the engine](#build-the-engine).
 
-After changing `Godot.nitro.ts` or a type it imports, regenerate the bindings with `bun run specs`. Never edit `nitrogen/generated`.
+| Path                                       | Contents                                                                                 |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `packages/nitro-ui-godot/src`              | The TypeScript API, hooks and generated Godot types. The Nitro specs are in `src/specs`. |
+| `packages/nitro-ui-godot/cpp`              | The C++ core that both platforms share.                                                  |
+| `packages/nitro-ui-godot/ios`              | The Swift view and host.                                                                 |
+| `packages/nitro-ui-godot/android/src/main` | The Kotlin view and host.                                                                |
+| `packages/nitro-ui-godot/scripts`          | The generator of the Godot types.                                                        |
+| `packages/nitro-ui-godot/vendor`           | Your local engine build. Ignored by git.                                                 |
+| `godot`                                    | The engine's build scripts, patches and pinned versions.                                 |
+| `example`                                  | A NitroUI app, its Godot project in `example/godot`, and the native tests.               |
+| `website`                                  | The documentation site.                                                                  |
+
+After changing a `*.nitro.ts` spec or a type it imports, regenerate the bindings with `bun run specs`. Never edit `nitrogen/generated`.
+
+`src/generated/godot-api.ts` is generated too. To add classes, edit `coreClasses` in `scripts/generate-godot-types.ts` and run `bun run generate:types` in `packages/nitro-ui-godot`.
+
+## Build the engine
+
+The native code links Godot 4.8, which isn't in git. Install the build tools once:
+
+```sh
+uv tool install --python 3.12 --with zstandard scons   # Godot 4.8 needs zstandard
+sdkmanager 'ndk;29.0.14206865' 'build-tools;36.1.0' 'platforms;android-36'
+```
+
+Android builds also need JDK 17 and `ANDROID_HOME`. The versions are pinned in [`godot/engine.json`](godot/engine.json).
+
+Then build the targets you need and copy them into `vendor/`:
+
+```sh
+godot/scripts/fetch-engine.sh
+godot/scripts/build-ios.sh --simulator --debug
+godot/scripts/build-android.sh --abi arm64-v8a --debug
+godot/scripts/package.sh --local
+```
+
+- Native builds prefer `packages/nitro-ui-godot/vendor/` to the engine release pinned in `godot.json`. Delete `vendor/ios` or `vendor/android` to go back to the release.
+- Xcode caches that choice. After adding or removing `vendor/ios`, run `bun run nitro-ui prepare` in `example`, then **File > Packages > Reset Package Caches**.
+- Run `package.sh --local` again after every engine build. It copies one configuration, `debug` by default.
+- Everything else stays in `godot/.work/`, including a compiler cache. Set `GODOT_JOBS` to limit parallel compiles, and run one build at a time on a machine with 16 GB of memory.
+
+[`godot/README.md`](godot/README.md) lists the options and explains how to change the patches.
 
 ## Checks
 
-CI runs lint and typecheck on every pull request. Run all of these before you push:
+Run these before you push. CI checks pull requests too:
 
 ```sh
 bun run lint
@@ -33,14 +68,16 @@ bun run test
 
 `bun install` sets up a pre-commit hook (`.githooks/pre-commit`) that runs the lint, format and typecheck checks.
 
-`bun run test` runs the TypeScript unit tests, `src/**/*.test.ts`. Native behaviour is covered by [nitro-ui-harness](https://www.npmjs.com/package/nitro-ui-harness) tests in `example/__tests__`, which run inside the example app:
+`bun run test` runs the TypeScript unit tests, `src/**/*.test.ts`. Native behaviour is covered by [nitro-ui-harness](https://www.npmjs.com/package/nitro-ui-harness) tests in `example/__tests__`, which run inside the example app and need [the engine](#build-the-engine) for your target:
 
 ```sh
 bun run test:ios --device "<simulator name or UDID>"
 bun run test:android --device <adb-serial>
 ```
 
-CI doesn't run the harness tests, so run them locally when you change native code. Name tests that only apply to one platform `*.ios.harness.ts` or `*.android.harness.ts`.
+The tests drive the `bridge_test` demo of [`example/godot`](example/godot/README.md), a fixture with every value type, methods and signals. Start each test from its `reset()` method, so the order of the tests doesn't matter.
+
+CI doesn't run the harness tests, so run them on both platforms when you change `cpp/`, and on the affected one when you change `ios/` or `android/`. Name tests that only apply to one platform `*.ios.harness.ts` or `*.android.harness.ts`.
 
 ## Documentation site
 
@@ -53,7 +90,7 @@ bun run build   # static site in website/dist
 
 ## Pull requests
 
-- Keep the Swift and Kotlin implementations in step. If a behaviour differs between platforms, document it in the package README.
+- Put behaviour that both platforms share into the C++ core, and keep the Swift and Kotlin hosts in step. If a behaviour differs between platforms, document it in the package README.
 - Add an entry under `## [Unreleased]` in [`packages/nitro-ui-godot/CHANGELOG.md`](packages/nitro-ui-godot/CHANGELOG.md) for user-visible changes.
 - Add or update harness tests for native behaviour.
 - Update the docs in `website/src/content/docs` when the API changes.
