@@ -6,26 +6,26 @@
     "ios": {
       "debug": {
         "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-ios-debug.xcframework.zip",
-        "sha256": null
+        "sha256": "128052f766cf3fdc6802806fc0f16785c7c8d2034a86564b99941883822ab4a0"
       },
       "release": {
         "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-ios-release.xcframework.zip",
-        "sha256": null
+        "sha256": "13bcbd9c4c283c6fe5b354a7d7cf61efd37572fde4242ea0c828598f0d93ece5"
       }
     },
     "android": {
       "debug": {
         "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-android-debug.tar.gz",
-        "sha256": null
+        "sha256": "196c758ea28fb1acce998d59a0b509fb3b257dfccd10c90874bc5f9925f041ec"
       },
       "release": {
         "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-android-release.tar.gz",
-        "sha256": null
+        "sha256": "5eeea509534eb9d85628caf97db8ed8109f48e8963db53aaf806abf09687ba26"
       }
     },
     "headers": {
       "url": "https://github.com/nhonn/nitro-ui-godot/releases/download/godot-v4.8.0-nitro.1/libgodot-4.8-stable-headers.tar.gz",
-      "sha256": null
+      "sha256": "f9681c21d0e6f71bf28eb5e6bd92063518e8d87c9d82b9d716d721e2b66421ff"
     }
   },
   "documentation": {
