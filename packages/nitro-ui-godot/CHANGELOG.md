@@ -4,6 +4,10 @@ All notable changes to `nitro-ui-godot` are documented here. The format follows 
 
 ## [Unreleased]
 
+### Fixed
+
+- On iOS, a project that uses the compatibility renderer (OpenGL ES) was drawn upside down. This includes every project on the simulator. The fix is in the Godot engine, so it needs the next engine release.
+
 ## [0.1.1] - 2026-12-23
 
 ### Fixed

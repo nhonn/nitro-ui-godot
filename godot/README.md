@@ -30,6 +30,7 @@ The series comes from [`migeran/godot`](https://github.com/migeran/godot/tree/mi
 - 0004, 0010 and 0013 are the commits merged upstream for 4.9 (#123552, #124001, #124011), unchanged. Drop them when moving to 4.9.
 - 0031 is ours. Migeran's branch joins its topics with merge commits, which a patch series can't hold, so the resolutions live there together with the fixes for 4.8-stable. Some patches before it don't build on their own.
 - 0032 is ours. It fixes the Android build, which doesn't compile on Migeran's branch tip either.
+- 0033 is ours. It flips OpenGL frames on iOS, where the series drew them upside down.
 
 To change the series, commit in `godot/.work/godot`, export it with `git format-patch --zero-commit --no-signature --binary --full-index`, and set `patches.tree` and `patches.count` in `engine.json` (`git rev-parse 'HEAD^{tree}'`). `fetch-engine.sh` fails if the patched tree doesn't match.
 
